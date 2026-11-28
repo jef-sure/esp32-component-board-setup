@@ -1,0 +1,52 @@
+version: "0.0.1"
+description: "Wi-Fi from a phone and the time from the network, for a program of ESP-IDF"
+url: https://github.com/jef-sure/esp32-component-board-setup
+repository: https://github.com/jef-sure/esp32-component-board-setup.git
+documentation: https://github.com/jef-sure/esp32-component-board-setup/blob/main/README.md
+issues: https://github.com/jef-sure/esp32-component-board-setup/issues
+license: MIT
+
+# chips with Wi-Fi and BLE of their own, and the computer
+targets:
+  - esp32
+  - esp32s3
+  - esp32c2
+  - esp32c3
+  - esp32c5
+  - esp32c6
+  - esp32c61
+  - linux
+
+tags:
+  - wifi
+  - provisioning
+  - ble
+  - sntp
+  - dgx
+
+dependencies:
+  idf:
+    version: ">=5.5"
+  jef-sure/dgx:
+    version: "^0.12.13"  # the display of the setup; below 0.13, whose calls may differ
+    require: public
+  espressif/network_provisioning:
+    version: "^1.4.0"
+    rules:
+      - if: "target != linux"
+
+files:
+  # only what is listed goes into the archive
+  exclude:
+    - "**/*"
+  include:
+    - "idf_component.yml"
+    - "CMakeLists.txt"
+    - "Kconfig"
+    - "README.md"
+    - "README-ru.md"
+    - "CHANGES.md"
+    - "LICENSE"
+    - "include/**/*.h"
+    - "src/**/*.c"
+    - "src/**/*.h"

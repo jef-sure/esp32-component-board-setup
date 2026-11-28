@@ -1,0 +1,16 @@
+menu "Board setup"
+
+config BOARD_SETUP_BLE
+    bool
+    default y if SOC_BLE_SUPPORTED
+    select BT_ENABLED
+    select ESP_PROTOCOMM_SUPPORT_SECURITY_VERSION_1
+
+config BOARD_SETUP_QR_IN_LOG
+    bool "The QR code of the setup in the log too, for debugging"
+    default n
+    help
+        The QR code is shown on the display. On: it is printed to the console
+        as well, for work on a device whose console is connected.
+
+endmenu
