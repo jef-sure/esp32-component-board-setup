@@ -1,5 +1,5 @@
-version: "0.0.1"
-description: "Wi-Fi from a phone and the time from the network, for a program of ESP-IDF"
+version: "0.0.2"
+description: "Wi-Fi from a phone, the time from the network and a page of settings made from an HTML form, for a program of ESP-IDF"
 url: https://github.com/jef-sure/esp32-component-board-setup
 repository: https://github.com/jef-sure/esp32-component-board-setup.git
 documentation: https://github.com/jef-sure/esp32-component-board-setup/blob/main/README.md
@@ -30,6 +30,10 @@ dependencies:
   jef-sure/dgx:
     version: "^0.12.13"  # the display of the setup; below 0.13, whose calls may differ
     require: public
+  espressif/mdns:
+    version: "^1.4.0"
+    rules:
+      - if: "target != linux"
   espressif/network_provisioning:
     version: "^1.4.0"
     rules:
@@ -43,6 +47,8 @@ files:
     - "idf_component.yml"
     - "CMakeLists.txt"
     - "Kconfig"
+    - "project_include.cmake"  # board_setup_form(): the page of settings made C
+    - "tools/board_setup_form.py"
     - "README.md"
     - "README-ru.md"
     - "CHANGES.md"

@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <title>Настройки</title>
+    <!-- a comment of the page -->
+    <style>
+        label  { user-select: none; }
+    </style>
+</head>
+<body>
+    <form method="post" data-saved>
+        <input type="text" name="host_name" maxlength="31" value="" data-placeholder="city" placeholder="Berlin">
+        <input type="text" name="place" maxlength="15" data-bytes="40" value="Санкт &amp; &quot;П&quot;">
+        <input type="password" name="api_key" maxlength="20" value="">
+        <input type="checkbox" name="auto_location" checked>
+        <input type="checkbox" name="night">
+        <input type="number" name="brightness" min="1" max="100" value="80">
+        <input type="number" name="shift" value="-5">
+        <label><input type="radio" name="units" value="metric" checked> metric</label>
+        <label><input type="radio" name="units" value="imperial"> imperial</label>
+        <select name="face">
+            <option value="round">Round</option>
+            <option value="sq&lt;uare" selected>Square</option>
+        </select>
+        <select name="timezone" data-options="timezones"><option value="">By the place</option></select>
+        <textarea name="notes" maxlength="50">
+first
+  second &lt;</textarea>
+        <input type="checkbox" name="clear_wifi">
+        <input type="checkbox" name="clear_all">
+        <button type="submit">Save</button>
+        <button type="submit" name="cancel" value="1">Cancel</button>
+    </form>
+    <script>
+        var a = 1; // the line ends here
+        var b = "a  b" ?? 2;
+    </script>
+</body>
+</html>

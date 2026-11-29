@@ -48,17 +48,7 @@ static void on_event(void *arg, esp_event_base_t base, int32_t id, void *data)
     }
 }
 
-static void show(const board_setup_t *setup, const char *name, const char *payload)
-{
-    uint8_t *modules = board_setup_qr(payload);
-    board_setup_screen_draw(setup->screen, TITLE, modules, name);
-#if CONFIG_BOARD_SETUP_QR_IN_LOG
-    if (modules) board_setup_qr_log(modules);
-#endif
-    free(modules);
-}
-
-bool board_setup_phone(const board_setup_t *setup, const char *name)
+bool board_setup_phone(const board_setup_t *setup, const char *name, uint32_t wait_ms)
 {
     char      payload[PAYLOAD_SIZE];
     const int length = snprintf(payload, sizeof(payload), "{\"ver\":\"v1\",\"name\":\"%s\",\"pop\":\"%s\",\"transport\":\"ble\"}", name, setup->pop);
@@ -93,12 +83,17 @@ bool board_setup_phone(const board_setup_t *setup, const char *name)
         goto no_service;
     }
     ESP_LOGI(TAG, "Wi-Fi setup in the application ESP BLE Provisioning: %s, proof of possession %s", name, setup->pop);
-    show(setup, name, payload);
+    board_setup_show(setup, TITLE, payload, name);
 
     /* drawn here, not in the handler: the stack of the task of the events is small */
+    const TickType_t wait = wait_ms ? pdMS_TO_TICKS(wait_ms) : portMAX_DELAY;
     for (;;) {
-        const EventBits_t bits = xEventGroupWaitBits(events, RECEIVED | REFUSED | ACCEPTED, pdTRUE, pdFALSE, portMAX_DELAY);
+        const EventBits_t bits = xEventGroupWaitBits(events, RECEIVED | REFUSED | ACCEPTED, pdTRUE, pdFALSE, wait);
         if (bits & ACCEPTED) break;
+        if (!(bits & (RECEIVED | REFUSED))) {
+            ESP_LOGI(TAG, "no phone has come");
+            goto no_service;
+        }
         board_setup_screen_state(setup->screen, bits & REFUSED ? "no connection, try again" : "connecting…");
     }
     board_setup_screen_state(setup->screen, "connected");

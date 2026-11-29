@@ -1,5 +1,6 @@
 #include <ctype.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <time.h>
 
@@ -14,8 +15,9 @@
 #include "esp_wifi.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
-#include "nvs_flash.h"
+#include "mdns.h"
 
+#include "board_setup_form_priv.h"
 #include "board_setup_priv.h"
 
 static const char *TAG = "board_setup";
@@ -24,15 +26,14 @@ static const char *TAG = "board_setup";
 #define RECONNECT_US (2 * 1000000LL)
 /* the phone is told the outcome before the restart */
 #define RESTART_MS 3000
+/* the page of settings waits for the network so long, and a setup that has another way out waits so long for the phone */
+#define NETWORK_MS 60000
+#define PHONE_MS   180000
+#define LOOK_MS    100
+enum { HOST_NAME_SIZE = 33 }; /* a name in the network has at most 32 bytes */
 
 static esp_timer_handle_t reconnect_timer;
 static volatile bool      connected, has_time;
-
-static bool failed(const char *call, esp_err_t err)
-{
-    if (err != ESP_OK) ESP_LOGE(TAG, "%s: %s", call, esp_err_to_name(err));
-    return err != ESP_OK;
-}
 
 static void reconnect(void *arg)
 {
@@ -72,87 +73,166 @@ static void on_event(void *arg, esp_event_base_t base, int32_t id, void *data)
     }
 }
 
-static bool nvs_ready(void)
-{
-    esp_err_t err = nvs_flash_init();
-    if (err == ESP_ERR_NVS_NO_FREE_PAGES || err == ESP_ERR_NVS_NEW_VERSION_FOUND) {
-        if (failed("nvs_flash_erase", nvs_flash_erase())) return false;
-        err = nvs_flash_init();
-    }
-    return !failed("nvs_flash_init", err);
-}
-
 static bool wifi_ready(const char *host_name)
 {
-    if (failed("esp_netif_init", esp_netif_init())) return false;
+    if (board_setup_failed("esp_netif_init", esp_netif_init())) return false;
     esp_err_t err = esp_event_loop_create_default();
-    if (err != ESP_ERR_INVALID_STATE && failed("esp_event_loop_create_default", err)) return false;
+    if (err != ESP_ERR_INVALID_STATE && board_setup_failed("esp_event_loop_create_default", err)) return false;
     esp_netif_t *netif = esp_netif_create_default_wifi_sta();
     if (!netif) {
         ESP_LOGE(TAG, "esp_netif_create_default_wifi_sta: no interface");
         return false;
     }
     /* before Wi-Fi starts in any way: the router keeps the name it has heard first */
-    failed("esp_netif_set_hostname", esp_netif_set_hostname(netif, host_name));
+    board_setup_failed("esp_netif_set_hostname", esp_netif_set_hostname(netif, host_name));
     const wifi_init_config_t config = WIFI_INIT_CONFIG_DEFAULT();
-    return !failed("esp_wifi_init", esp_wifi_init(&config)) && !failed("esp_wifi_set_mode", esp_wifi_set_mode(WIFI_MODE_STA));
+    return !board_setup_failed("esp_wifi_init", esp_wifi_init(&config)) && !board_setup_failed("esp_wifi_set_mode", esp_wifi_set_mode(WIFI_MODE_STA));
 }
 
-static bool station_start(wifi_config_t *config, const char *ntp)
+static bool station_start(wifi_config_t *config, const char *host_name, const char *ntp)
 {
     /* Bluetooth is for the setup only: its memory goes to the heap until the next restart */
     esp_bt_mem_release(ESP_BT_MODE_BTDM);
 
     const esp_timer_create_args_t timer = {.callback = reconnect, .name = "board_setup"};
-    if (failed("esp_timer_create", esp_timer_create(&timer, &reconnect_timer))) return false;
-    if (failed("esp_event_handler_register", esp_event_handler_register(WIFI_EVENT, ESP_EVENT_ANY_ID, on_event, NULL)) ||
-        failed("esp_event_handler_register", esp_event_handler_register(IP_EVENT, IP_EVENT_STA_GOT_IP, on_event, NULL))) {
+    if (board_setup_failed("esp_timer_create", esp_timer_create(&timer, &reconnect_timer))) return false;
+    if (board_setup_failed("esp_event_handler_register", esp_event_handler_register(WIFI_EVENT, ESP_EVENT_ANY_ID, on_event, NULL)) ||
+        board_setup_failed("esp_event_handler_register", esp_event_handler_register(IP_EVENT, IP_EVENT_STA_GOT_IP, on_event, NULL))) {
         return false;
     }
+
+    /* the same name is <name>.local in the network */
+    if (!board_setup_failed("mdns_init", mdns_init())) board_setup_failed("mdns_hostname_set", mdns_hostname_set(host_name));
 
     esp_sntp_config_t sntp = ESP_NETIF_SNTP_DEFAULT_CONFIG(ntp);
     sntp.start             = false;
     sntp.sync_cb           = on_time;
-    failed("esp_netif_sntp_init", esp_netif_sntp_init(&sntp));
+    board_setup_failed("esp_netif_sntp_init", esp_netif_sntp_init(&sntp));
 
     /* of the access points of one name, the strongest, not the first heard */
     if (config->sta.scan_method != WIFI_ALL_CHANNEL_SCAN || config->sta.sort_method != WIFI_CONNECT_AP_BY_SIGNAL) {
         config->sta.scan_method = WIFI_ALL_CHANNEL_SCAN;
         config->sta.sort_method = WIFI_CONNECT_AP_BY_SIGNAL;
-        failed("esp_wifi_set_config", esp_wifi_set_config(WIFI_IF_STA, config));
+        board_setup_failed("esp_wifi_set_config", esp_wifi_set_config(WIFI_IF_STA, config));
     }
-    if (failed("esp_wifi_start", esp_wifi_start())) return false;
-    failed("esp_wifi_set_ps", esp_wifi_set_ps(WIFI_PS_NONE));
+    if (board_setup_failed("esp_wifi_start", esp_wifi_start())) return false;
+    board_setup_failed("esp_wifi_set_ps", esp_wifi_set_ps(WIFI_PS_NONE));
     return true;
+}
+
+void board_setup_forget(void)
+{
+    wifi_config_t empty = {0};
+    esp_wifi_disconnect();
+    board_setup_failed("esp_wifi_set_config", esp_wifi_set_config(WIFI_IF_STA, &empty));
+}
+
+/*
+ * What the phone sends is kept at once, before it is tried, and a wrong password would leave the device with no network.
+ * So the network it has is put aside before the setup, and taken back unless another one is accepted: after the setup,
+ * or at the next boot when the power has gone in between.
+ */
+static void take_back(bool wanted)
+{
+    wifi_config_t config = {0};
+    if (board_setup_aside_take(&config.sta, sizeof(config.sta)) && wanted) {
+        ESP_LOGW(TAG, "no other network is accepted: \"%.32s\" is taken back", (const char *)config.sta.ssid);
+        esp_wifi_set_storage(WIFI_STORAGE_FLASH);
+        board_setup_failed("esp_wifi_set_config", esp_wifi_set_config(WIFI_IF_STA, &config));
+    }
+}
+
+/* The name of the form, its letters, digits and hyphens between them; an empty one is the device's own. */
+static void choose_host_name(const board_setup_form_t *form, const char *name, char *out, size_t size)
+{
+    char *end = out;
+    char *values = form && board_setup_form_field(form, "host_name") ? malloc(form->size) : NULL;
+    if (values) {
+        const board_setup_field_t *field = board_setup_form_field(form, "host_name");
+        board_setup_form_get(form, values);
+        if (field->kind == BOARD_SETUP_TEXT) {
+            for (const char *c = values + field->offset; *c && end < out + size - 1; ++c) {
+                if (isalnum((unsigned char)*c) && (unsigned char)*c < 0x80) *end++ = *c;
+                else if (end > out && end[-1] != '-') *end++ = '-';
+            }
+            while (end > out && end[-1] == '-') --end;
+        }
+        free(values);
+    }
+    *end = 0;
+    if (end > out) return;
+    snprintf(out, size, "%s", name);
+    for (char *c = out; *c; ++c) *c = (char)tolower((unsigned char)*c);
+}
+
+/* A boot of its own, with the screen and the memory to itself; does not return. */
+static void settings_boot(const board_setup_t *setup, wifi_config_t *config, const char *host_name)
+{
+    board_setup_screen_draw(setup->screen, "Settings", NULL, "connecting…");
+    bool reached = station_start(config, host_name, setup->ntp ? setup->ntp : NTP_SERVER);
+    for (int waited = 0; reached && !connected; waited += LOOK_MS) {
+        reached = waited < NETWORK_MS;
+        vTaskDelay(pdMS_TO_TICKS(LOOK_MS));
+    }
+    if (reached) {
+        board_setup_page(setup, host_name);
+    } else {
+        /* no way to the page: the next boot offers another network, and keeps this one if none is given */
+        ESP_LOGW(TAG, "no connection: the setup by the phone is next");
+        board_setup_boot_ask(BOARD_SETUP_BOOT_PHONE);
+    }
+    esp_restart();
+}
+
+/* The network by the phone; returns only when the setup has not started and nothing can be done for it. */
+static void phone_boot(const board_setup_t *setup, const wifi_config_t *config, const char *name)
+{
+    const bool kept  = config->sta.ssid[0];
+    const bool waits = !kept && !setup->without_network;
+    if (kept && !board_setup_aside_put(&config->sta, sizeof(config->sta))) esp_restart();
+    const bool accepted = board_setup_phone(setup, name, waits ? 0 : PHONE_MS);
+    if (kept) take_back(!accepted);
+    if (accepted) {
+        ESP_LOGI(TAG, "the network is kept: restart");
+        vTaskDelay(pdMS_TO_TICKS(RESTART_MS));
+    }
+    if (accepted || !waits) esp_restart();
 }
 
 bool board_setup_start(const board_setup_t *setup)
 {
-    char    name[BOARD_SETUP_NAME_SIZE], host_name[BOARD_SETUP_NAME_SIZE];
+    char    name[BOARD_SETUP_NAME_SIZE], host_name[HOST_NAME_SIZE];
     uint8_t mac[6] = {0};
     if (!setup || !setup->name || !setup->pop) {
         ESP_LOGE(TAG, "board_setup_start: a name and a proof of possession");
         return false;
     }
-    if (!nvs_ready()) return false;
+    if (!board_setup_nvs()) return false;
     esp_read_mac(mac, ESP_MAC_BASE);
     const int length = snprintf(name, sizeof(name), "%s-%02X%02X%02X", setup->name, mac[3], mac[4], mac[5]);
     if (length < 0 || length >= (int)sizeof(name)) {
         ESP_LOGE(TAG, "board_setup_start: the name %s is too long", setup->name);
         return false;
     }
-    for (int i = 0; i <= length; ++i)
-        host_name[i] = (char)tolower((unsigned char)name[i]);
+    choose_host_name(setup->form, name, host_name, sizeof(host_name));
+    /* taken before Wi-Fi: a boot asked for that fails is not tried again and again */
+    const board_setup_boot_t boot = board_setup_boot_take();
     if (!wifi_ready(host_name)) return false;
+    take_back(true);
 
     wifi_config_t config;
-    if (failed("esp_wifi_get_config", esp_wifi_get_config(WIFI_IF_STA, &config))) return false;
-    if (config.sta.ssid[0]) return station_start(&config, setup->ntp ? setup->ntp : NTP_SERVER);
+    if (board_setup_failed("esp_wifi_get_config", esp_wifi_get_config(WIFI_IF_STA, &config))) return false;
+    const bool kept = config.sta.ssid[0];
+    if (kept && boot == BOARD_SETUP_BOOT_PROGRAM) return station_start(&config, host_name, setup->ntp ? setup->ntp : NTP_SERVER);
+    if (kept && boot == BOARD_SETUP_BOOT_SETTINGS && setup->form) settings_boot(setup, &config, host_name);
+    if (boot == BOARD_SETUP_BOOT_PROGRAM && setup->without_network) return false;
+    phone_boot(setup, &config, name);
+    return false;
+}
 
-    if (!board_setup_phone(setup, name)) return false;
-    ESP_LOGI(TAG, "the network is kept: restart");
-    vTaskDelay(pdMS_TO_TICKS(RESTART_MS));
-    esp_restart();
+void board_setup_settings(void)
+{
+    if (board_setup_boot_ask(BOARD_SETUP_BOOT_SETTINGS)) esp_restart();
 }
 
 bool board_setup_connected(void)

@@ -57,3 +57,13 @@ void board_setup_qr_log(const uint8_t *modules)
 }
 
 #endif
+
+void board_setup_show(const board_setup_t *setup, const char *title, const char *text, const char *state)
+{
+    uint8_t *modules = board_setup_qr(text);
+    board_setup_screen_draw(setup->screen, title, modules, state);
+#if CONFIG_BOARD_SETUP_QR_IN_LOG
+    if (modules) board_setup_qr_log(modules);
+#endif
+    free(modules);
+}
