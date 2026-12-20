@@ -40,14 +40,17 @@ static const char *TAG = "board_setup";
 #define LOOK_MS    100
 enum { HOST_NAME_SIZE = 33 }; /* a name in the network has at most 32 bytes */
 
-static esp_timer_handle_t        reconnect_timer;
-static volatile bool             connected, has_time;
-static const board_setup_form_t *started_form;
+static esp_timer_handle_t reconnect_timer;
+static volatile bool      connected, has_time;
+/* the station is the portal's: a reconnection already under way does not connect it */
+static volatile bool      station_left;
+/* read by the commands of Tcl in a task of their own */
+static const board_setup_form_t *volatile started_form;
 
 static void reconnect(void *arg)
 {
     (void)arg;
-    esp_wifi_connect();
+    if (!station_left) esp_wifi_connect();
 }
 
 static void on_time(struct timeval *tv)
@@ -157,6 +160,7 @@ static void take_back(bool wanted)
 /* The station is left to the portal, which tries the networks itself: nothing here connects it again. */
 static void station_leave(void)
 {
+    station_left = true;
     esp_event_handler_unregister(IP_EVENT, IP_EVENT_STA_GOT_IP, on_event);
     esp_event_handler_unregister(WIFI_EVENT, ESP_EVENT_ANY_ID, on_event);
     if (reconnect_timer) esp_timer_stop(reconnect_timer);
@@ -190,6 +194,9 @@ static void choose_host_name(const board_setup_form_t *form, const char *name, c
 /* A boot of its own, with the screen and the memory to itself; does not return. */
 static void settings_boot(const board_setup_t *setup, wifi_config_t *config, const char *name, const char *host_name)
 {
+#if CONFIG_BOARD_SETUP_BLE
+    (void)name; /* the phone comes in the next boot */
+#endif
     board_setup_screen_draw(setup->screen, "Settings", NULL, "connecting…");
     bool reached = station_start(config, host_name, setup->ntp ? setup->ntp : NTP_SERVER);
     for (int waited = 0; reached && !connected; waited += LOOK_MS) {
@@ -201,7 +208,6 @@ static void settings_boot(const board_setup_t *setup, wifi_config_t *config, con
     } else {
 #if CONFIG_BOARD_SETUP_BLE
         /* no way to the page: the next boot offers another network, and keeps this one if none is given */
-        (void)name;
         ESP_LOGW(TAG, "no connection: the setup by the phone is next");
         board_setup_boot_ask(BOARD_SETUP_BOOT_PHONE);
 #else

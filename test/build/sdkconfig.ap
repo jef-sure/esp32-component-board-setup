@@ -1,3 +1,5 @@
 # the same table as the build with Bluetooth, so the two are compared alike
 CONFIG_PARTITION_TABLE_SINGLE_APP_LARGE=y
 CONFIG_BOARD_SETUP_BY_AP=y
+# the access point needs 16 sockets at least
+CONFIG_LWIP_MAX_SOCKETS=16

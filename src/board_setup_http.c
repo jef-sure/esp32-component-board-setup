@@ -135,11 +135,12 @@ static esp_err_t answer(httpd_req_t *req, const board_setup_form_t *form, char *
         httpd_resp_set_status(req, "400 Bad Request");
         return board_setup_http_text(req, "Not saved", "", "Nothing is saved. Go back and correct the field: ", bad->name);
     }
-    if (form->saved) form->saved(before, after);
     board_setup_form_tidy(form, after);
     esp_err_t tried;
-    /* the network that is forgotten is not tried */
+    /* the network that is forgotten is not tried; the values tried with a network meet saved() when it connects */
     if (try_network && !commands.clear_wifi && try_network(req, &commands, after, &tried)) return tried;
+    if (form->saved) form->saved(before, after);
+    board_setup_form_tidy(form, after);
     const bool changed = !board_setup_form_equal(form, before, after);
     if (changed && board_setup_form_put(form, after) != ESP_OK) {
         return httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "The settings are not saved");
