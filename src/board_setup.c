@@ -32,7 +32,10 @@ static const char *TAG = "board_setup";
 /* the page of settings waits for the network so long, and a setup that has another way out waits so long for the phone */
 #define NETWORK_MS 60000
 #define PHONE_MS   180000
-/* the portal of the settings waits so long after the page was last opened */
+/*
+ * a portal that has another way out, of the settings or of the network, waits so long after the page was last opened,
+ * or after it has come up when nobody has opened it
+ */
 #define PORTAL_MS (5 * 60 * 1000)
 #define LOOK_MS    100
 enum { HOST_NAME_SIZE = 33 }; /* a name in the network has at most 32 bytes */
@@ -256,7 +259,7 @@ bool board_setup_start(const board_setup_t *setup)
     /* it is the password of the access point, which WPA2 takes as a passphrase */
     const size_t pop_length = strlen(setup->pop);
     if (pop_length < 8 || pop_length > 63) {
-        ESP_LOGE(TAG, "board_setup_start: the access point takes a proof of possession of 8 to 63 characters");
+        ESP_LOGE(TAG, "board_setup_start: the access point takes a proof of possession of 8 to 63 bytes");
         return false;
     }
 #endif

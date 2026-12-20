@@ -226,7 +226,8 @@ const board_setup_field_t *board_setup_form_read(const board_setup_form_t *form,
         if (strcmp(name, "cancel") == 0) commands->cancel = true;
         else if (strcmp(name, "clear_wifi") == 0) commands->clear_wifi = true;
         else if (strcmp(name, "clear_all") == 0) commands->clear_all = true;
-        else if (strcmp(name, "wifi_ssid") == 0) commands->wifi_ssid = value;
+        /* the network chosen in the list, then the field for another one: a name typed in is taken over the choice */
+        else if (strcmp(name, "wifi_ssid") == 0 && (!commands->wifi_ssid || *value)) commands->wifi_ssid = value;
         else if (strcmp(name, "wifi_password") == 0) commands->wifi_password = value;
         const board_setup_field_t *field = board_setup_form_field(form, name);
         if (field && !take(form, field, values, value) && !bad) bad = field;

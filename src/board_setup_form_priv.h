@@ -8,7 +8,8 @@ typedef bool (*board_setup_write_t)(void *ctx, const char *data, size_t size);
 
 typedef struct board_setup_commands {
     bool        cancel, clear_wifi, clear_all;
-    const char *wifi_ssid, *wifi_password; /* decoded, in the body; NULL when the body has not the field */
+    /* decoded, in the body; NULL when the body has not the field; of several wifi_ssid the last one not empty */
+    const char *wifi_ssid, *wifi_password;
 } board_setup_commands_t;
 
 void board_setup_form_start(const board_setup_form_t *form, void *values);

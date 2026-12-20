@@ -7,6 +7,7 @@
  *   tidy NAME:RSSI[:open]...  the list made tidy, as NAME:RSSI:open|closed lines
  *   send CURRENT PROBLEM NAME:RSSI[:open]...  the network section ("-" for no current or problem)
  *   unchanged CURRENT SSID PASSWORD  whether the network sent is the one kept: "true" or "false" ("-" for NULL)
+ *   choice CURRENT SSID PASSWORD     what the form does with the network: "try", "keep" or "none" ("-" for NULL)
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -102,6 +103,11 @@ int main(int argc, char **argv)
     } else if (strcmp(argv[1], "unchanged") == 0 && argc == 5) {
         const char *ssid = strcmp(argv[3], "-") ? argv[3] : NULL, *password = strcmp(argv[4], "-") ? argv[4] : NULL;
         puts(board_setup_network_unchanged(argv[2], ssid, password) ? "true" : "false");
+    } else if (strcmp(argv[1], "choice") == 0 && argc == 5) {
+        const char *current = strcmp(argv[2], "-") ? argv[2] : NULL, *ssid = strcmp(argv[3], "-") ? argv[3] : NULL,
+                   *password = strcmp(argv[4], "-") ? argv[4] : NULL;
+        static const char *const names[] = {[BOARD_SETUP_NETWORK_TRY] = "try", [BOARD_SETUP_NETWORK_KEEP] = "keep", [BOARD_SETUP_NETWORK_NONE] = "none"};
+        puts(names[board_setup_network_choice(current, ssid, password)]);
     } else {
         return 2;
     }

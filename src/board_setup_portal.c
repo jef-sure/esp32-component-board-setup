@@ -290,19 +290,16 @@ static bool trial_open(void)
     return open;
 }
 
-/* The page: the values sent with the network tried last, or those kept; the network in the field and the list. */
+/* The page: the values sent with the network tried last, or those kept; the network chosen and the list. */
 typedef struct {
     board_setup_network_t      list[NETWORKS_MOST];
     char                       current[SSID_MOST + 1];
     board_setup_network_view_t view;
 } shown_t;
 
-static esp_err_t on_get(httpd_req_t *req)
+/* The page with the values held or kept; a problem of NULL: the one of the last network tried, if it has failed. */
+static esp_err_t send_page(httpd_req_t *req, const char *problem_now)
 {
-    opened = xTaskGetTickCount();
-    settle();
-    if (trial_open()) return board_setup_http_redirect(req, "303 See Other", "/connecting");
-    scan();
     shown_t *shown  = malloc(sizeof(*shown));
     void    *values = malloc(form->size);
     if (!shown || !values) {
@@ -319,7 +316,7 @@ static esp_err_t on_get(httpd_req_t *req)
         .list    = shown->list,
         .count   = network_count,
         .current = shown->current[0] ? shown->current : NULL,
-        .problem = trial == TRIAL_FAILED ? problem : NULL,
+        .problem = problem_now ? problem_now : trial == TRIAL_FAILED ? problem : NULL,
     };
     give();
     const bool from_held = holds;
@@ -329,6 +326,15 @@ static esp_err_t on_get(httpd_req_t *req)
     free(values);
     free(shown);
     return err;
+}
+
+static esp_err_t on_get(httpd_req_t *req)
+{
+    opened = xTaskGetTickCount();
+    settle();
+    if (trial_open()) return board_setup_http_redirect(req, "303 See Other", "/connecting");
+    scan();
+    return send_page(req, NULL);
 }
 
 /* With control: a network tried; the values sent with it are held until it connects. */
@@ -367,17 +373,27 @@ static void try_held(const char *ssid, const char *password, const void *values)
     if (!why) ESP_LOGI(TAG, "connecting to \"%s\"", tried);
 }
 
-/* The network the form names, unless it is the one kept and no password is given: then the form is kept at once. */
+/*
+ * The network the form names, unless it is the one kept and no password is given: then the form is kept at once. With no
+ * network kept, a form that names none is held and its page shown again: there is nothing to restart with.
+ */
 static bool try_network(httpd_req_t *req, const board_setup_commands_t *commands, const void *values, esp_err_t *err)
 {
-    if (board_setup_network_unchanged(kept_ssid, commands->wifi_ssid, commands->wifi_password)) return false;
+    const board_setup_network_choice_t choice = board_setup_network_choice(kept_ssid, commands->wifi_ssid, commands->wifi_password);
+    if (choice == BOARD_SETUP_NETWORK_KEEP) return false;
     const char *ssid     = commands->wifi_ssid;
     const char *password = commands->wifi_password ? commands->wifi_password : "";
     hold();
     /* a network kept already ends the portal: nothing more is tried */
-    if (!kept_new) try_held(ssid, password, values);
+    const bool ends = kept_new;
+    if (!ends && choice == BOARD_SETUP_NETWORK_TRY) try_held(ssid, password, values);
+    if (!ends && choice == BOARD_SETUP_NETWORK_NONE) {
+        memcpy(held, values, form->size);
+        holds = true;
+    }
     release();
-    *err = board_setup_http_redirect(req, "303 See Other", "/connecting");
+    if (!ends && choice == BOARD_SETUP_NETWORK_NONE) *err = send_page(req, "Choose a network.");
+    else *err = board_setup_http_redirect(req, "303 See Other", "/connecting");
     return true;
 }
 
@@ -395,9 +411,9 @@ static esp_err_t on_connecting(httpd_req_t *req)
     take();
     const trial_t now = trial;
     give();
-    const bool kept = kept_new, saved = kept_form;
+    const bool kept_now = kept_new, saved = kept_form;
     release();
-    if (kept) {
+    if (kept_now) {
         const esp_err_t err = board_setup_http_text(req, "Wi-Fi", "",
                                                     saved ? "Connected. The device restarts." : "Connected, but the settings are not saved. The device restarts.", "");
         done = true;
@@ -673,22 +689,21 @@ bool board_setup_portal(const board_setup_t *setup, const char *name, board_setu
         ESP_LOGI(TAG, "Wi-Fi setup on the access point %s, password %s: the page is %s", name, setup->pop, url);
         board_setup_show(setup, why == BOARD_SETUP_PORTAL_SETTINGS ? "Settings: scan with the camera" : "Wi-Fi: scan with the camera", qr, name);
     }
-    bool kept = false;
     for (trial_t shown = TRIAL_NONE; runs && !done;) {
         settle();
         hold();
         take();
         const trial_t now = trial;
         give();
-        kept                = kept_new;
-        const TickType_t at = kept_at;
+        const bool       kept_now = kept_new;
+        const TickType_t at       = kept_at;
         release();
         if (now != shown) board_setup_screen_state(setup->screen, state_of(now, name));
         shown = now;
         /* a network kept ends the portal, once the browser has shown it or has had the time to */
-        if (kept && (TickType_t)(xTaskGetTickCount() - at) >= pdMS_TO_TICKS(KEPT_MS)) break;
+        if (kept_now && (TickType_t)(xTaskGetTickCount() - at) >= pdMS_TO_TICKS(KEPT_MS)) break;
         /* a trial is let end, TRY_MS at most: a phone that follows the station to its channel may lose the page meanwhile */
-        if (!kept && now != TRIAL_CONNECTING && wait_ms && (TickType_t)(xTaskGetTickCount() - opened) >= pdMS_TO_TICKS(wait_ms)) {
+        if (!kept_now && now != TRIAL_CONNECTING && wait_ms && (TickType_t)(xTaskGetTickCount() - opened) >= pdMS_TO_TICKS(wait_ms)) {
             ESP_LOGI(TAG, "nobody has come to the portal");
             break;
         }
@@ -696,11 +711,10 @@ bool board_setup_portal(const board_setup_t *setup, const char *name, board_setu
     }
     if (done) vTaskDelay(pdMS_TO_TICKS(LAST_MS));
     stop();
-    kept = kept_new;
     if (asked.clears_all && setup->form) {
         ESP_LOGI(TAG, "everything is cleared");
         board_setup_form_erase(setup->form);
     }
     if (asked.clears_all || asked.clears_wifi) board_setup_forget();
-    return done || kept;
+    return done || kept_new;
 }

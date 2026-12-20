@@ -23,15 +23,15 @@ class Page(HTMLParser):
 
     def __init__(self, text):
         super().__init__()
-        self.inputs, self.options, self.paragraphs, self._p = [], [], [], None
+        self.inputs, self.links, self.paragraphs, self._p = [], [], [], None
         self.feed(text)
 
     def handle_starttag(self, tag, pairs):
         attrs = dict(pairs)
         if tag == "input":
             self.inputs.append(attrs)
-        elif tag == "option":
-            self.options.append(attrs)
+        elif tag == "a":
+            self.links.append(attrs["href"])
         elif tag == "p":
             self._p = ""
 
@@ -43,6 +43,12 @@ class Page(HTMLParser):
         if tag == "p":
             self.paragraphs.append(self._p)
             self._p = None
+
+    def radios(self):
+        return [i for i in self.inputs if i.get("type") == "radio"]
+
+    def field(self):
+        return next(i for i in self.inputs if i.get("name") == "wifi_ssid" and i.get("type") != "radio")
 
 
 class PortalTest(unittest.TestCase):
@@ -137,20 +143,37 @@ class PortalTest(unittest.TestCase):
     def test_network_send_escapes(self):
         text = self.run_it("send", "a&b", "-", '<x&"y>:-40:open', "plain:-60")
         self.assertIn("&lt;x&amp;&quot;y&gt;", text)
+        self.assertNotIn("<x&", text)
         page = Page(text)
-        field = next(i for i in page.inputs if i.get("name") == "wifi_ssid")
+        self.assertEqual([(r["name"], r["value"]) for r in page.radios()], [("wifi_ssid", '<x&"y>'), ("wifi_ssid", "plain")])
+        self.assertEqual([r for r in page.radios() if "checked" in r], [])
+        self.assertIn("&lt;x&amp;&quot;y&gt; (open)</label>", text)
+        self.assertNotIn("plain (open)", text)
+        field = page.field()
         self.assertEqual(field["value"], "a&b")
-        self.assertEqual(field["list"], "board-setup-networks")
-        self.assertEqual([i["type"] for i in page.inputs if i.get("name") == "wifi_password"], ["password"])
-        values = [o["value"] for o in page.options]
-        self.assertEqual(values, ['<x&"y>', "plain"])
-        self.assertIn("open", page.options[0]["label"])
-        self.assertNotIn("open", page.options[1].get("label", ""))
-        self.assertEqual(page.paragraphs, [])
+        self.assertEqual(field["maxlength"], "32")
+        password = [i for i in page.inputs if i.get("name") == "wifi_password"]
+        self.assertEqual([(i["type"], i["maxlength"]) for i in password], [("password", "64")])
+        self.assertEqual(page.paragraphs, ["Look for networks again"])
+        self.assertEqual(page.links, ["/"])
+
+    def test_network_send_checks_the_current(self):
+        page = Page(self.run_it("send", "plain", "-", "A:-40:open", "plain:-60"))
+        self.assertEqual([r["value"] for r in page.radios() if "checked" in r], ["plain"])
+        self.assertEqual(page.field()["value"], "")
+        # the radios come first, the field after them: the browser sends the field last
+        names = [i.get("name") for i in page.inputs]
+        self.assertEqual(names, ["wifi_ssid", "wifi_ssid", "wifi_ssid", "wifi_password"])
+        self.assertNotIn("type", page.inputs[2])
+
+    def test_network_send_without_networks(self):
+        page = Page(self.run_it("send", "-", "-"))
+        self.assertEqual(page.radios(), [])
+        self.assertEqual(page.field()["value"], "")
 
     def test_network_send_problem(self):
         page = Page(self.run_it("send", "-", "Could not <join>", "A:-40"))
-        self.assertEqual(page.paragraphs, ["Could not <join>"])
+        self.assertEqual(page.paragraphs, ["Could not <join>", "Look for networks again"])
 
     def unchanged(self, current, ssid, password):
         return self.run_it("unchanged", current, ssid, password).strip()
@@ -161,6 +184,23 @@ class PortalTest(unittest.TestCase):
         self.assertEqual(self.unchanged("Home", "Cafe", ""), "false")
         self.assertEqual(self.unchanged("Home", "", ""), "true")
         self.assertEqual(self.unchanged("Home", "-", "-"), "true")
+
+    def choice(self, current, ssid, password):
+        return self.run_it("choice", current, ssid, password).strip()
+
+    def test_network_choice(self):
+        self.assertEqual(self.choice("Home", "Home", ""), "keep")
+        self.assertEqual(self.choice("Home", "", ""), "keep")
+        self.assertEqual(self.choice("Home", "-", "-"), "keep")
+        self.assertEqual(self.choice("Home", "Home", "secret12"), "try")
+        self.assertEqual(self.choice("Home", "Cafe", ""), "try")
+        # nothing kept: a network must be chosen
+        for current in ("", "-"):
+            self.assertEqual(self.choice(current, "", ""), "none")
+            self.assertEqual(self.choice(current, "-", "-"), "none")
+            self.assertEqual(self.choice(current, "", "secret12"), "none")
+            self.assertEqual(self.choice(current, "Cafe", ""), "try")
+            self.assertEqual(self.choice(current, "Cafe", "secret12"), "try")
 
 
 if __name__ == "__main__":

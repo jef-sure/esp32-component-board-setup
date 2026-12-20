@@ -32,11 +32,14 @@ size_t board_setup_networks_tidy(board_setup_network_t *list, size_t count);
 typedef struct {
     const board_setup_network_t *list;
     size_t                       count;
-    const char                  *current; /* the name in the field, or NULL */
+    const char                  *current; /* the network chosen, checked in the list or else in the field; or NULL */
     const char                  *problem; /* what went wrong the last time, or NULL */
 } board_setup_network_view_t;
 
-/* The section of the network of the page, for board_setup_network_send_t; the view is a board_setup_network_view_t. */
+/*
+ * The section of the network of the page, for board_setup_network_send_t; the view is a board_setup_network_view_t. The
+ * networks are a choice of wifi_ssid, then a field of it for one not in the list: of the two, the browser sends the field last.
+ */
 bool board_setup_network_send(void *view, board_setup_write_t write, void *ctx);
 
 /*
@@ -44,3 +47,12 @@ bool board_setup_network_send(void *view, board_setup_write_t write, void *ctx);
  * kept at once and nothing is tried. Another name with no password is tried as an open network.
  */
 bool board_setup_network_unchanged(const char *current, const char *ssid, const char *password);
+
+typedef enum {
+    BOARD_SETUP_NETWORK_TRY,  /* the network sent is tried */
+    BOARD_SETUP_NETWORK_KEEP, /* the network kept stays, the form is kept at once */
+    BOARD_SETUP_NETWORK_NONE, /* no network is kept and none is chosen: the page is shown again */
+} board_setup_network_choice_t;
+
+/* What a form sent does with the network; current is the one kept, empty or NULL when there is none. */
+board_setup_network_choice_t board_setup_network_choice(const char *current, const char *ssid, const char *password);

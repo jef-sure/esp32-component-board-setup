@@ -165,6 +165,13 @@ class FormTest(unittest.TestCase):
         self.assertEqual(self.run_it("wifi", "wifi_ssid=Caf%C3%A9+%3C1%3E&wifi_password=p%26w"), "ssid=Café <1>\npassword=p&w\n")
         self.assertEqual(self.run_it("wifi", "brightness=5"), "ssid=(none)\npassword=(none)\n")
 
+    def test_wifi_ssid_twice(self):
+        # a network of the list, then the field for another one: the last name not empty is taken
+        for body, ssid in (("wifi_ssid=A&wifi_ssid=", "A"), ("wifi_ssid=A&wifi_ssid=B", "B"), ("wifi_ssid=&wifi_ssid=", ""),
+                           ("wifi_ssid=&wifi_ssid=B", "B")):
+            with self.subTest(body=body):
+                self.assertEqual(self.run_it("wifi", body), f"ssid={ssid}\npassword=(none)\n")
+
     def test_set_text_rules(self):
         for field, value, answer in (("place", "я" * 20, "ok"), ("place", "я" * 21, "refused"), ("timezone", "Asia/Tokyo", "ok"),
                                      ("timezone", "Mars/Base", "refused"), ("units", "imperial", "ok"), ("units", "other", "refused"),
