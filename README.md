@@ -326,6 +326,29 @@ The device puts the values into the page when it serves it: the file opened from
 `host_name` keeps its ASCII letters and digits; any other run of characters becomes one hyphen, a hyphen at the ends is
 dropped, and the name is cut to 32 bytes. An empty one is the device's own, `clock-a1b2c3`.
 
+### How the page is made
+
+A web page on a microcontroller is usually either entirely static or assembled in C from scraps of HTML in `printf`,
+and then it can neither be opened in a browser nor handed to a web designer. Here the page is an ordinary HTML file:
+it is opened from disk, edited in any editor, and the values of its fields are those it starts with.
+
+At build time `tools/board_setup_form.py` reads the page with the HTML parser of Python. Each field of the form becomes
+a field of the structure, with its kind, its size, its limits, its start value and its allowed choices. At each place
+where a value belongs the HTML is cut, and the pieces become a table of pairs "constant piece of HTML, what to put after
+it". The places are found from the form itself: nothing in the page is marked by hand. Comments are dropped, and a run
+of spaces and line breaks becomes one space, except inside `script`, `style`, `pre` and `textarea`.
+
+A request for the page is served by walking the table: a piece, then the value kept in NVS with `&`, `<`, `>` and both
+quotes as entities, or ` checked` and ` selected`, the options of the program, or the section Wi-Fi. The pieces go out
+chunked, straight from flash; the page is never assembled in memory, only collected a kilobyte at a time.
+
+The form sent comes back as the body of a POST and is taken apart in place, in the string received: `%XX` and `+` are
+decoded where they lie. Each value is checked by the rules of its field - the bytes, the range, the choices - and the
+first that fails is named on the page. When nothing differs from what is kept, nothing is written.
+
+The settings are kept in NVS as one record, each field by its name. So the form may gain, lose and reorder its fields
+from one version of the firmware to the next, and the others keep their values; a field renamed loses its value.
+
 ## Tcl
 
 With `CONFIG_DGX_ENABLE_TCL=y` the Tcl interpreter of DGX has the commands `board_setup`.
