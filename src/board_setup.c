@@ -101,11 +101,22 @@ static bool wifi_ready(const char *host_name)
     return !board_setup_failed("esp_wifi_init", esp_wifi_init(&config)) && !board_setup_failed("esp_wifi_set_mode", esp_wifi_set_mode(WIFI_MODE_STA));
 }
 
+#if CONFIG_BOARD_SETUP_BLE
+/*
+ * Bluetooth is for the setup only: its memory goes to the heap until the next restart, whenever the program runs. Once:
+ * the memory released is the heap's. A controller still up refuses, and keeps its memory.
+ */
+static void bluetooth_release(void)
+{
+    static bool released;
+    if (!released) released = esp_bt_mem_release(ESP_BT_MODE_BTDM) == ESP_OK;
+}
+#endif
+
 static bool station_start(wifi_config_t *config, const char *host_name, const char *ntp)
 {
 #if CONFIG_BOARD_SETUP_BLE
-    /* Bluetooth is for the setup only: its memory goes to the heap until the next restart */
-    esp_bt_mem_release(ESP_BT_MODE_BTDM);
+    bluetooth_release();
 #endif
 
     const esp_timer_create_args_t timer = {.callback = reconnect, .name = "board_setup"};
@@ -251,7 +262,7 @@ static void portal_boot(const board_setup_t *setup, const wifi_config_t *config,
 }
 #endif
 
-bool board_setup_start(const board_setup_t *setup)
+static bool start(const board_setup_t *setup)
 {
     char    name[BOARD_SETUP_NAME_SIZE], host_name[HOST_NAME_SIZE];
     uint8_t mac[6] = {0};
@@ -300,6 +311,16 @@ bool board_setup_start(const board_setup_t *setup)
     portal_boot(setup, &config, name);
 #endif
     return false;
+}
+
+bool board_setup_start(const board_setup_t *setup)
+{
+    const bool started = start(setup);
+#if CONFIG_BOARD_SETUP_BLE
+    /* the program runs without a network: Bluetooth is not wanted in this boot any more */
+    if (!started) bluetooth_release();
+#endif
+    return started;
 }
 
 void board_setup_settings(void)

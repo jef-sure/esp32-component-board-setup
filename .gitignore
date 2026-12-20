@@ -9,3 +9,5 @@ dependencies.lock*
 sdkconfig
 sdkconfig.old
 __pycache__/
+dist/
+.vscode/

@@ -19,5 +19,6 @@ function(board_setup_form page)
         COMMENT "board-setup: ${page} made C, ${name}.c and ${name}.h"
         VERBATIM)
     target_sources(${COMPONENT_LIB} PRIVATE "${out}/${name}.c" "${out}/${name}.h")
-    target_include_directories(${COMPONENT_LIB} PRIVATE "${out}")
+    # public: the other components of the program that require the component of the page include the header too
+    target_include_directories(${COMPONENT_LIB} PUBLIC "${out}")
 endfunction()
