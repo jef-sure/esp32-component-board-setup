@@ -74,7 +74,8 @@ and does not offer to sign in to the network. A program that runs an access poin
 DHCP settings back when the portal ends. When the page does not open, the display helps: once a phone is on the
 access point, the QR code of the network is replaced by the QR code of the page, titled "Open the page", with
 `http://4.3.2.1/` under it. When the last phone leaves, the code of the network comes back, but not while a network is
-tried or after it has connected: the phone may leave the access point for a while then and come back.
+tried: the phone may leave the access point for a while then and come back. Once the network has connected and is kept,
+the display shows "connected, restarting…" with no code, and the device restarts into the program.
 
 The page starts with the section Wi-Fi, and below it is the form of the program, when it has one. The section and the
 messages of the portal are in English.

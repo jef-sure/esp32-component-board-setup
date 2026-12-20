@@ -945,7 +945,7 @@ bool board_setup_portal(const board_setup_t *setup, const char *name, board_setu
         ESP_LOGD(TAG, "the password of the access point: %s", setup->pop);
         board_setup_show(setup, title, qr, name);
     }
-    bool joined_shown = false;
+    bool joined_shown = false, kept_shown = false;
     for (trial_t shown = TRIAL_NONE; runs && !done;) {
         settle(false);
         hold();
@@ -956,12 +956,15 @@ bool board_setup_portal(const board_setup_t *setup, const char *name, board_setu
         const TickType_t at       = kept_at;
         release();
         /*
-         * while a network is tried, and once it has connected until the restart, the code of the page stays: the phone
-         * may leave the access point for a while as it follows the station to the channel of the router
+         * while a network is tried the code of the page stays: the phone may leave the access point for a while as it
+         * follows the station to the channel of the router; once the network is kept, no code is wanted any more
          */
-        const bool busy   = now == TRIAL_CONNECTING || now == TRIAL_CONNECTED || kept_now;
+        const bool busy   = now == TRIAL_CONNECTING || now == TRIAL_CONNECTED;
         const bool joined = stations_on(joined_shown) || (joined_shown && busy);
-        if (joined != joined_shown) {
+        if (kept_now) {
+            if (!kept_shown) board_setup_screen_draw(setup->screen, "Wi-Fi", NULL, "connected, restarting…");
+            kept_shown = true;
+        } else if (joined != joined_shown) {
             if (joined) board_setup_show(setup, "Open the page", url, state_of(now, url));
             else board_setup_show(setup, title, qr, state_of(now, name));
             joined_shown = joined;
