@@ -21,4 +21,18 @@ if {![catch {board_setup put {brightness}} e] || $e ne {put takes a dictionary o
 board_setup put {api_key secret}
 board_setup put {api_key {}}
 if {[dict get [board_setup get] api_key] ne {}} { error "password: [board_setup get]" }
+# a value that is no number of the field is refused by its name, and nothing is written
+foreach bad {x 99999999999} {
+    if {![catch {board_setup put [list auto_location 0 brightness $bad]} e] || $e ne {the value of "brightness" is not allowed}} { error "$bad: $e" }
+    if {[dict get [board_setup get] brightness] != 42 || [dict get [board_setup get] auto_location] != 1} { error "kept after $bad" }
+}
+# a checkbox takes a boolean as Tcl reads one
+board_setup put {auto_location no}
+if {[dict get [board_setup get] auto_location] ne 0} { error "no: [board_setup get]" }
+board_setup put {auto_location true}
+if {[dict get [board_setup get] auto_location] ne 1} { error "true: [board_setup get]" }
+# an empty dictionary changes nothing
+set before [board_setup get]
+board_setup put {}
+if {[board_setup get] ne $before} { error "empty: [board_setup get]" }
 puts ok

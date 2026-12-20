@@ -98,14 +98,20 @@ static size_t dictionary(const board_setup_form_t *form, const void *values, cha
         ++n;
         char number[NUMBER_MOST + 1];
         switch (field->kind) {
-        case BOARD_SETUP_INT:
-            snprintf(number, sizeof(number), "%ld", (long)*(const int32_t *)at);
+        case BOARD_SETUP_INT: {
+            int32_t value;
+            memcpy(&value, at, sizeof(value));
+            snprintf(number, sizeof(number), "%ld", (long)value);
             n += element(number, out ? out + n : NULL);
             break;
-        case BOARD_SETUP_BOOL:
-            if (out) out[n] = *(const bool *)at ? '1' : '0';
+        }
+        case BOARD_SETUP_BOOL: {
+            bool flag;
+            memcpy(&flag, at, sizeof(flag));
+            if (out) out[n] = flag ? '1' : '0';
             ++n;
             break;
+        }
         default:
             n += element(at, out ? out + n : NULL);
             break;
@@ -147,14 +153,13 @@ static dgx_tcl_status_t put_one(dgx_tcl_call_t *call, const board_setup_form_t *
     switch (field->kind) {
     case BOARD_SETUP_INT: {
         int32_t number;
-        if (dgx_tcl_list_int(call, list, i + 1, &number) != DGX_TCL_OK) return DGX_TCL_ERROR;
-        taken = board_setup_form_set_int(field, values, number);
+        /* not a number of 32 bits: refused as a number out of range is */
+        taken = dgx_tcl_list_int(call, list, i + 1, &number) == DGX_TCL_OK && board_setup_form_set_int(field, values, number);
         break;
     }
     case BOARD_SETUP_BOOL: {
         bool flag;
-        if (dgx_tcl_list_bool(call, list, i + 1, &flag) != DGX_TCL_OK) return DGX_TCL_ERROR;
-        taken = board_setup_form_set_int(field, values, flag);
+        taken = dgx_tcl_list_bool(call, list, i + 1, &flag) == DGX_TCL_OK && board_setup_form_set_int(field, values, flag);
         break;
     }
     default: {
@@ -187,7 +192,7 @@ dgx_tcl_status_t board_setup_tcl_put(dgx_tcl_call_t *call, dgx_tcl_value_t value
         status = put_one(call, form, copy, list, i);
     if (status == DGX_TCL_OK) {
         const esp_err_t err = board_setup_form_put(form, copy);
-        if (err != ESP_OK) status = dgx_tcl_error_code(call, NULL, "ESP_ERR", esp_err_to_name(err), err);
+        if (err != ESP_OK) status = dgx_tcl_error_code(call, "the settings are not kept", "ESP_ERR", esp_err_to_name(err), err);
     }
     free(copy);
     return status;
