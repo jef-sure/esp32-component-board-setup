@@ -55,6 +55,10 @@ static const char *TAG = "board_setup";
 #define MARK_MS 1000
 /* the waiting task waits so long for the server to keep the values of a network connected */
 #define KEEP_MS 5000
+/* the first page waits so long at most for the first scan */
+#define FIRST_SCAN_MS 4000
+/* the page opened at its network section, where a problem is shown */
+#define PROBLEM_URL "/#" BOARD_SETUP_NETWORK_ID
 
 /*
  * The address of the access point is a public one, not 192.168.4.1 of ESP-IDF: Android takes the answer to its check
@@ -101,9 +105,10 @@ static SemaphoreHandle_t     lock;
 static trial_t               trial;
 static uint32_t              trial_number; /* of the trial last started */
 static bool                  trial_heard;  /* its mark has come through the queue of the events */
-static const char           *problem;     /* why the last network tried has not connected */
+static const char           *problem;     /* why the last network tried has not connected, or that none was chosen */
 static char                  tried[SSID_MOST + 1];
 static bool                  scanning;
+static bool                  scan_heard; /* a scan has given its list since the portal started */
 static board_setup_network_t networks[NETWORKS_MOST];
 static size_t                network_count;
 
@@ -225,6 +230,7 @@ static void take_scan(const wifi_event_sta_scan_done_t *event)
         return;
     }
     take();
+    scan_heard = true;
     for (size_t i = 0; i < count; ++i) {
         snprintf(networks[i].ssid, sizeof(networks[i].ssid), "%s", (const char *)records[i].ssid);
         networks[i].rssi = records[i].rssi;
@@ -417,8 +423,8 @@ typedef struct {
     board_setup_network_view_t view;
 } shown_t;
 
-/* The page with the values held or kept; a problem of NULL: the one of the last network tried, if it has failed. */
-static esp_err_t send_page(httpd_req_t *req, const char *problem_now)
+/* The page with the values held or kept, and the problem of the last form, if it has one. */
+static esp_err_t send_page(httpd_req_t *req)
 {
     shown_t *shown  = malloc(sizeof(*shown));
     void    *values = malloc(form->size);
@@ -436,7 +442,7 @@ static esp_err_t send_page(httpd_req_t *req, const char *problem_now)
         .list    = shown->list,
         .count   = network_count,
         .current = shown->current[0] ? shown->current : NULL,
-        .problem = problem_now ? problem_now : trial == TRIAL_FAILED ? problem : NULL,
+        .problem = trial == TRIAL_FAILED || trial == TRIAL_NONE ? problem : NULL,
     };
     give();
     const bool from_held = holds;
@@ -454,7 +460,20 @@ static esp_err_t on_get(httpd_req_t *req)
     settle(true);
     if (trial_open()) return board_setup_http_redirect(req, "303 See Other", "/connecting");
     scan();
-    return send_page(req, NULL);
+    /*
+     * The first scan starts with the access point and takes a few seconds over all channels, and a phone opens the page
+     * as soon as it has joined: without this wait the first page would say "No networks found." while the networks
+     * are still being looked for. Only lock is taken to look, never control, so the waiting task and the events of
+     * Wi-Fi go on meanwhile; a scan that fails or is stopped ends the wait too.
+     */
+    for (int waited = 0; waited < FIRST_SCAN_MS; waited += LOOK_MS) {
+        take();
+        const bool waits = scanning && !scan_heard;
+        give();
+        if (!waits) break;
+        vTaskDelay(pdMS_TO_TICKS(LOOK_MS));
+    }
+    return send_page(req);
 }
 
 /* With control: a network tried; the values sent with it are held until it connects. */
@@ -505,8 +524,9 @@ static void try_held(const char *ssid, const char *password, const void *values)
 
 /*
  * The network the form names, unless it is the one kept and no password is given: then the form is kept at once. With no
- * network kept, a form that names none is held and its page shown again, with no network chosen: there is nothing to
- * restart with. While a network is tried or once one is kept, the browser is sent to the outcome instead.
+ * network kept, a form that names none is held, and the browser is sent back to its page, opened at the network section
+ * that asks to choose one: there is nothing to restart with. While a network is tried or once one is kept, the browser
+ * is sent to the outcome instead.
  */
 static bool try_network(httpd_req_t *req, const board_setup_commands_t *commands, const void *values, esp_err_t *err)
 {
@@ -522,7 +542,7 @@ static bool try_network(httpd_req_t *req, const board_setup_commands_t *commands
         /* the values held name no network, and the failure of a network tried before is no longer theirs */
         tried[0] = 0;
         trial    = TRIAL_NONE;
-        problem  = NULL;
+        problem  = "Choose a network.";
     }
     give();
     if (!ends && choice == BOARD_SETUP_NETWORK_TRY) try_held(ssid, password, values);
@@ -531,7 +551,7 @@ static bool try_network(httpd_req_t *req, const board_setup_commands_t *commands
         holds = true;
     }
     release();
-    if (!ends && choice == BOARD_SETUP_NETWORK_NONE) *err = send_page(req, "Choose a network.");
+    if (!ends && choice == BOARD_SETUP_NETWORK_NONE) *err = board_setup_http_redirect(req, "303 See Other", PROBLEM_URL);
     else *err = board_setup_http_redirect(req, "303 See Other", "/connecting");
     return true;
 }
@@ -558,7 +578,7 @@ static esp_err_t on_connecting(httpd_req_t *req)
         done = true;
         return err;
     }
-    if (now != TRIAL_CONNECTING) return board_setup_http_redirect(req, "303 See Other", "/");
+    if (now != TRIAL_CONNECTING) return board_setup_http_redirect(req, "303 See Other", now == TRIAL_FAILED ? PROBLEM_URL : "/");
     /* the page asks again by itself until there is an outcome */
     return board_setup_http_text(req, "Wi-Fi", "<meta http-equiv=\"refresh\" content=\"2\">", "Connecting to the network…", "");
 }
@@ -569,12 +589,6 @@ static esp_err_t on_outcome(httpd_req_t *req)
     const esp_err_t err = board_setup_http_text(req, "Settings", "", req->user_ctx, "");
     done                = true;
     return err;
-}
-
-static esp_err_t on_favicon(httpd_req_t *req)
-{
-    httpd_resp_set_status(req, "204 No Content");
-    return httpd_resp_send(req, NULL, 0);
 }
 
 /*
@@ -609,7 +623,7 @@ static httpd_handle_t serve(void)
         {.uri = "/thankyou", .method = HTTP_GET, .handler = on_outcome, .user_ctx = "The settings are saved. The device restarts with them."},
         {.uri = "/nochanges", .method = HTTP_GET, .handler = on_outcome, .user_ctx = "Nothing is changed. The device restarts."},
         {.uri = "/cleared", .method = HTTP_GET, .handler = on_outcome, .user_ctx = "Everything is cleared. The device restarts as a new one."},
-        {.uri = "/favicon.ico", .method = HTTP_GET, .handler = on_favicon},
+        BOARD_SETUP_HTTP_ICONS,
     };
     static const httpd_err_code_t missing[] = {HTTPD_404_NOT_FOUND, HTTPD_405_METHOD_NOT_ALLOWED, HTTPD_414_URI_TOO_LONG,
                                                HTTPD_431_REQ_HDR_FIELDS_TOO_LARGE};
@@ -703,8 +717,9 @@ typedef struct {
     bool                 ap_made, handlers, mode_set, wifi_started;
     wifi_mode_t          mode;
     httpd_handle_t       server;
-    bool                 dhcp_set, dhcp_stopped;
+    bool                 dhcp_set, dhcp_stopped, lease_got;
     dhcps_offer_t        dns_offered;
+    dhcps_lease_t        lease_before;
     esp_netif_dns_info_t dns_before;
     esp_netif_ip_info_t  ip_before;
 } up_t;
@@ -725,7 +740,12 @@ static bool dhcp_options(esp_netif_t *ap)
         esp_netif_dhcp_status_t status  = ESP_NETIF_DHCP_INIT;
         uint8_t                 offered = 0;
         up.dhcp_stopped = esp_netif_dhcps_get_status(ap, &status) == ESP_OK && status == ESP_NETIF_DHCP_STOPPED;
-        if (!up.dhcp_stopped) esp_netif_dhcps_option(ap, ESP_NETIF_OP_GET, ESP_NETIF_DOMAIN_NAME_SERVER, &offered, sizeof(offered));
+        if (!up.dhcp_stopped) {
+            esp_netif_dhcps_option(ap, ESP_NETIF_OP_GET, ESP_NETIF_DOMAIN_NAME_SERVER, &offered, sizeof(offered));
+            /* a range of leases outside 4.3.2.x is dropped by the DHCP server when it starts there */
+            up.lease_got = esp_netif_dhcps_option(ap, ESP_NETIF_OP_GET, ESP_NETIF_REQUESTED_IP_ADDRESS, &up.lease_before,
+                                                  sizeof(up.lease_before)) == ESP_OK;
+        }
         up.dns_offered = offered ? OFFER_DNS : 0;
         if (esp_netif_get_dns_info(ap, ESP_NETIF_DNS_MAIN, &up.dns_before) != ESP_OK) memset(&up.dns_before, 0, sizeof(up.dns_before));
         up.dhcp_set = true;
@@ -744,6 +764,10 @@ static void dhcp_restore(esp_netif_t *ap)
 {
     esp_netif_dhcps_stop(ap);
     board_setup_failed("esp_netif_set_ip_info", esp_netif_set_ip_info(ap, &up.ip_before));
+    /* after the address, which the range is checked against */
+    if (up.lease_got)
+        board_setup_failed("esp_netif_dhcps_option",
+                           esp_netif_dhcps_option(ap, ESP_NETIF_OP_SET, ESP_NETIF_REQUESTED_IP_ADDRESS, &up.lease_before, sizeof(up.lease_before)));
     board_setup_failed("esp_netif_dhcps_option",
                        esp_netif_dhcps_option(ap, ESP_NETIF_OP_SET, ESP_NETIF_DOMAIN_NAME_SERVER, &up.dns_offered, sizeof(up.dns_offered)));
     /* the address offered when the DNS is offered; none was set when it is 0 */
@@ -888,7 +912,7 @@ bool board_setup_portal(const board_setup_t *setup, const char *name, board_setu
     trial_heard  = false;
     problem      = NULL;
     tried[0]     = 0;
-    scanning = holds = tried_any = kept_new = kept_form = done = keep_queued = false;
+    scanning = scan_heard = holds = tried_any = kept_new = kept_form = done = keep_queued = false;
     network_count = 0;
     scanned_at    = 0;
     asked         = (board_setup_asked_t){0};
@@ -920,7 +944,11 @@ bool board_setup_portal(const board_setup_t *setup, const char *name, board_setu
         const bool       kept_now = kept_new;
         const TickType_t at       = kept_at;
         release();
-        const bool joined = stations_on(joined_shown);
+        /*
+         * while a network is tried the code of the page stays: the phone may leave the access point for a while as it
+         * follows the station to the channel of the router, and comes back
+         */
+        const bool joined = stations_on(joined_shown) || (joined_shown && now == TRIAL_CONNECTING);
         if (joined != joined_shown) {
             if (joined) board_setup_show(setup, "Open the page", url, state_of(now, url));
             else board_setup_show(setup, title, qr, state_of(now, name));

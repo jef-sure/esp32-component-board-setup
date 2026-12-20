@@ -25,6 +25,7 @@ class Page(HTMLParser):
     def __init__(self, text):
         super().__init__()
         self.inputs, self.links, self.paragraphs, self.rows, self.styles, self.fieldsets = [], [], [], [], [], []
+        self.paragraph_attrs = []
         self._p = self._row = self._span = self._style = None
         self.text = text
         self.feed(text)
@@ -39,6 +40,7 @@ class Page(HTMLParser):
             self.links.append(attrs["href"])
         elif tag == "p":
             self._p = ""
+            self.paragraph_attrs.append(attrs)
         elif tag == "fieldset":
             self.fieldsets.append(attrs)
         elif tag == "style":
@@ -49,8 +51,10 @@ class Page(HTMLParser):
             self._span = attrs.get("class")
             if self._span == "bars":
                 self._row["signal"] = (attrs.get("title"), attrs.get("aria-label"))
+                self._row["bars_role"] = attrs.get("role")
             elif self._span == "lock":
                 self._row["lock_label"] = attrs.get("aria-label")
+                self._row["lock_role"] = attrs.get("role")
         elif tag == "i" and self._row is not None:
             self._row["bars"] += 1
             self._row["lit"] += attrs.get("class") == "on"
@@ -232,23 +236,50 @@ class PortalTest(unittest.TestCase):
         self.assertEqual(page.links, ["/"])
 
     def test_network_send_problem(self):
-        page = Page(self.run_it("send", "-", "Could not <join>", "A:-40"))
-        self.assertEqual(page.paragraphs, ["Look for networks again", "Could not <join>"])
+        text = self.run_it("send", "-", "Could not <join>", "A:-40")
+        self.assertIn("Could not &lt;join&gt;", text)
+        self.assertNotIn("<join>", text)
+        page = Page(text)
+        self.assertEqual(page.paragraphs, ["Could not <join>", "Look for networks again"])
+        self.assertEqual(page.paragraph_attrs[0], {"class": "problem", "role": "alert"})
+        # first in the section: right after the legend and the style, above the link and the list
+        self.assertLess(text.index("</style>"), text.index('class="problem"'))
+        self.assertLess(text.index('class="problem"'), text.index('href="/"'))
+        self.assertLess(text.index('class="problem"'), text.index("<input"))
+
+    def test_network_send_problem_without_networks(self):
+        page = Page(self.run_it("send", "-", "Choose a network."))
+        self.assertEqual(page.paragraphs, ["Choose a network.", "Look for networks again", "No networks found."])
+
+    def test_network_send_without_problem_has_no_box(self):
+        text = self.run_it("send", "-", "-", "A:-40")
+        self.assertNotIn('class="problem"', text)
+        self.assertNotIn('role="alert"', text)
+
+    def test_network_send_problem_style(self):
+        style = Page(self.run_it("send", "-", "-", "A:-40")).styles[0]
+        rule = re.search(r"\.board-setup-wifi \.problem\{([^}]*)\}", style)
+        self.assertIsNotNone(rule)
+        self.assertIn("border-left", rule.group(1))
+        self.assertIn("background", rule.group(1))
 
     def test_network_send_bars(self):
         signals = [-30, -55, -56, -65, -66, -75, -76, -95]
         page = Page(self.run_it("send", "-", "-", *(f"n{i}:{rssi}" for i, rssi in enumerate(signals))))
         self.assertEqual([(r["lit"], r["bars"]) for r in page.rows], [(n, 4) for n in (4, 4, 3, 3, 2, 2, 1, 1)])
         self.assertEqual([r["signal"] for r in page.rows], [(f"{rssi} dBm", f"{rssi} dBm") for rssi in signals])
+        # a label on a span is read only when the span has a role
+        self.assertEqual({r["bars_role"] for r in page.rows}, {"img"})
 
     def test_network_send_lock(self):
         page = Page(self.run_it("send", "-", "-", "A:-40:open", "B:-50"))
-        self.assertEqual([(r["ssid"], r["lock"], r["lock_label"]) for r in page.rows],
-                         [("A", "open", None), ("B", "\U0001F512", "secured")])
+        self.assertEqual([(r["ssid"], r["lock"], r["lock_label"], r["lock_role"]) for r in page.rows],
+                         [("A", "open", None, None), ("B", "\U0001F512", "secured", "img")])
 
     def test_network_send_style_is_scoped(self):
         page = Page(self.run_it("send", "-", "-", "A:-40"))
-        self.assertEqual(page.fieldsets, [{"class": "board-setup-wifi"}])
+        # the id is where a page with a problem is opened
+        self.assertEqual(page.fieldsets, [{"class": "board-setup-wifi", "id": "board-setup-wifi"}])
         self.assertEqual(len(page.styles), 1)
         style = page.styles[0]
         self.assertNotIn("!important", style)

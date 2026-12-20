@@ -72,6 +72,12 @@ esp_err_t board_setup_http_page(httpd_req_t *req, const board_setup_form_t *form
     return sent ? httpd_resp_send_chunk(req, NULL, 0) : ESP_FAIL;
 }
 
+esp_err_t board_setup_http_no_content(httpd_req_t *req)
+{
+    httpd_resp_set_status(req, "204 No Content");
+    return httpd_resp_send(req, NULL, 0);
+}
+
 esp_err_t board_setup_http_redirect(httpd_req_t *req, const char *status, const char *location)
 {
     httpd_resp_set_status(req, status);

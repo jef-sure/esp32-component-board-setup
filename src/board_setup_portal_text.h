@@ -39,10 +39,14 @@ typedef struct {
 /* The bars of a signal of so many dBm, 1 to 4, as the network section shows them. */
 int board_setup_network_bars(int rssi);
 
+/* The id of the network section: a page with a problem is opened at "/#" BOARD_SETUP_NETWORK_ID. */
+#define BOARD_SETUP_NETWORK_ID "board-setup-wifi"
+
 /*
  * The section of the network of the page, for board_setup_network_send_t; the view is a board_setup_network_view_t. The
  * networks are a choice of wifi_ssid, then a field of it for one not in the list: of the two, the browser sends the field last.
- * The section is a fieldset of the class board-setup-wifi with a style of its own, each rule under that class.
+ * The section is a fieldset of the class board-setup-wifi with a style of its own, each rule under that class; a problem
+ * stands first in it, in a paragraph of the class problem with the role alert.
  */
 bool board_setup_network_send(void *view, board_setup_write_t write, void *ctx);
 

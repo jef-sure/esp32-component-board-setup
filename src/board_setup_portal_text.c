@@ -127,6 +127,7 @@ static const char STYLE[] =
     "<style>"
     ".board-setup-wifi{border:1px solid #ccc;border-radius:8px;padding:4px 12px 12px;margin:0 0 16px;min-width:0}"
     ".board-setup-wifi legend{padding:0 4px;font-weight:600}"
+    ".board-setup-wifi .problem{border-left:4px solid #c62828;background:#fdecea;padding:8px 12px;margin:8px 0;font-weight:600}"
     ".board-setup-wifi .again{text-align:right;margin:0 0 4px}"
     ".board-setup-wifi .net{display:flex;align-items:center;gap:10px;min-height:44px;border-bottom:1px solid #e4e4e4}"
     ".board-setup-wifi .net input{flex:none;width:20px;height:20px;margin:0}"
@@ -154,9 +155,9 @@ int board_setup_network_bars(int rssi)
 /* The bars of the signal, the lit ones first, with the signal in dBm for a finger held on them and for a reader. */
 static bool send_bars(int rssi, board_setup_write_t write, void *ctx)
 {
-    char      text[64];
+    char      text[96];
     const int lit = board_setup_network_bars(rssi);
-    snprintf(text, sizeof(text), "<span class=\"bars\" title=\"%d dBm\" aria-label=\"%d dBm\">", rssi, rssi);
+    snprintf(text, sizeof(text), "<span class=\"bars\" role=\"img\" title=\"%d dBm\" aria-label=\"%d dBm\">", rssi, rssi);
     if (!board_setup_write_text(write, ctx, text)) return false;
     for (int i = 0; i < 4; ++i)
         if (!board_setup_write_text(write, ctx, i < lit ? "<i class=\"on\"></i>" : "<i></i>")) return false;
@@ -172,16 +173,21 @@ static bool send_choice(const board_setup_network_t *network, bool checked, boar
            board_setup_write_escaped(write, ctx, network->ssid) && board_setup_write_text(write, ctx, "</span>") &&
            send_bars(network->rssi, write, ctx) &&
            board_setup_write_text(write, ctx, network->open ? "<span class=\"lock\">open</span></label>"
-                                                            : "<span class=\"lock\" aria-label=\"secured\">\xF0\x9F\x94\x92</span></label>");
+                                                            : "<span class=\"lock\" role=\"img\" aria-label=\"secured\">\xF0\x9F\x94\x92</span></label>");
 }
 
 bool board_setup_network_send(void *view_, board_setup_write_t write, void *ctx)
 {
     const board_setup_network_view_t *view   = view_;
     bool                              listed = false;
-    if (!board_setup_write_text(write, ctx, "<fieldset class=\"board-setup-wifi\"><legend>Wi-Fi</legend>") ||
-        !board_setup_write_text(write, ctx, STYLE) ||
-        !board_setup_write_text(write, ctx, "<p class=\"again\"><a href=\"/\">Look for networks again</a></p>"))
+    if (!board_setup_write_text(write, ctx, "<fieldset class=\"board-setup-wifi\" id=\"" BOARD_SETUP_NETWORK_ID "\"><legend>Wi-Fi</legend>") ||
+        !board_setup_write_text(write, ctx, STYLE))
+        return false;
+    /* what went wrong stands first, where the page is opened, so it is seen before anything is sent again */
+    if (view->problem && (!board_setup_write_text(write, ctx, "<p class=\"problem\" role=\"alert\">") ||
+                          !board_setup_write_escaped(write, ctx, view->problem) || !board_setup_write_text(write, ctx, "</p>")))
+        return false;
+    if (!board_setup_write_text(write, ctx, "<p class=\"again\"><a href=\"/\">Look for networks again</a></p>"))
         return false;
     if (!view->count && !board_setup_write_text(write, ctx, "<p>No networks found.</p>")) return false;
     for (size_t i = 0; i < view->count; ++i) {
@@ -200,9 +206,6 @@ bool board_setup_network_send(void *view_, board_setup_write_t write, void *ctx)
                                 /* no name: the form never sends it; it only lets the password typed be read */
                                 "<label class=\"show\"><input type=\"checkbox\" "
                                 "onclick=\"this.form.wifi_password.type=this.checked?'text':'password'\">Show the password</label>"))
-        return false;
-    if (view->problem && (!board_setup_write_text(write, ctx, "<p>") || !board_setup_write_escaped(write, ctx, view->problem) ||
-                          !board_setup_write_text(write, ctx, "</p>")))
         return false;
     return board_setup_write_text(write, ctx, "</fieldset>");
 }

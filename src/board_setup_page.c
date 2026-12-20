@@ -55,12 +55,6 @@ static esp_err_t on_outcome(httpd_req_t *req)
     return err;
 }
 
-static esp_err_t on_favicon(httpd_req_t *req)
-{
-    httpd_resp_set_status(req, "204 No Content");
-    return httpd_resp_send(req, NULL, 0);
-}
-
 static httpd_handle_t serve(void)
 {
     static const httpd_uri_t uris[] = {
@@ -69,7 +63,7 @@ static httpd_handle_t serve(void)
         {.uri = "/thankyou", .method = HTTP_GET, .handler = on_outcome, .user_ctx = "The settings are saved. The device restarts with them."},
         {.uri = "/nochanges", .method = HTTP_GET, .handler = on_outcome, .user_ctx = "Nothing is changed. The device restarts."},
         {.uri = "/cleared", .method = HTTP_GET, .handler = on_outcome, .user_ctx = "Everything is cleared. The device restarts as a new one."},
-        {.uri = "/favicon.ico", .method = HTTP_GET, .handler = on_favicon},
+        BOARD_SETUP_HTTP_ICONS,
     };
     return board_setup_http_start(uris, sizeof(uris) / sizeof(uris[0]));
 }

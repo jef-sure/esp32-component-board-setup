@@ -15,6 +15,14 @@ httpd_handle_t board_setup_http_start(const httpd_uri_t *uris, size_t count);
 esp_err_t board_setup_http_page(httpd_req_t *req, const board_setup_form_t *form, const void *values, board_setup_network_send_t network,
                                 void *network_ctx);
 
+/* The icons browsers ask for, answered with no content: else each request logs two warnings of ESP-IDF. */
+esp_err_t board_setup_http_no_content(httpd_req_t *req);
+#define BOARD_SETUP_HTTP_ICONS                                                                        \
+    {.uri = "/favicon.ico", .method = HTTP_GET, .handler = board_setup_http_no_content},             \
+    {.uri = "/favicon.png", .method = HTTP_GET, .handler = board_setup_http_no_content},             \
+    {.uri = "/apple-touch-icon.png", .method = HTTP_GET, .handler = board_setup_http_no_content},    \
+    {.uri = "/apple-touch-icon-precomposed.png", .method = HTTP_GET, .handler = board_setup_http_no_content}
+
 /* status: "303 See Other" after a form, "302 Found" to send a browser to the portal. */
 esp_err_t board_setup_http_redirect(httpd_req_t *req, const char *status, const char *location);
 
