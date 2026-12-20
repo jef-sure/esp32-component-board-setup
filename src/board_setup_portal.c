@@ -109,6 +109,7 @@ static const char           *problem;     /* why the last network tried has not 
 static char                  tried[SSID_MOST + 1];
 static bool                  scanning;
 static bool                  scan_heard; /* a scan has given its list since the portal started */
+static TickType_t            first_scan_at; /* when the first scan was started, before the server */
 static board_setup_network_t networks[NETWORKS_MOST];
 static size_t                network_count;
 
@@ -128,6 +129,7 @@ static volatile bool             keep_queued;
 /* Of the server; the waiting task reads it once the server has stopped. */
 static board_setup_asked_t       asked;
 static char                      url[URL_SIZE];
+static char                      problem_url[URL_SIZE + sizeof("#" BOARD_SETUP_NETWORK_ID)]; /* the page at its network section */
 static volatile bool             done;
 static volatile TickType_t       opened;
 /* A phone has joined the access point or left it: the waiting task looks how many are on it and redraws the screen. */
@@ -466,7 +468,8 @@ static esp_err_t on_get(httpd_req_t *req)
      * are still being looked for. Only lock is taken to look, never control, so the waiting task and the events of
      * Wi-Fi go on meanwhile; a scan that fails or is stopped ends the wait too.
      */
-    for (int waited = 0; waited < FIRST_SCAN_MS; waited += LOOK_MS) {
+    /* counted from the start of the first scan, not from each request: a scan that never says it is done holds no page long */
+    while ((TickType_t)(xTaskGetTickCount() - first_scan_at) < pdMS_TO_TICKS(FIRST_SCAN_MS)) {
         take();
         const bool waits = scanning && !scan_heard;
         give();
@@ -606,11 +609,16 @@ static esp_err_t on_missing(httpd_req_t *req, httpd_err_code_t code)
         httpd_resp_send_err(req, code, NULL);
         return ESP_FAIL;
     }
+    /* a check of the system after a form with a problem opens the page where the problem is shown */
+    take();
+    const bool shows_problem = problem && (trial == TRIAL_FAILED || trial == TRIAL_NONE);
+    give();
+    const char *to = shows_problem ? problem_url : url;
     httpd_resp_set_status(req, "302 Found");
-    httpd_resp_set_hdr(req, "Location", url);
+    httpd_resp_set_hdr(req, "Location", to);
     httpd_resp_set_hdr(req, "Cache-Control", "no-store");
     httpd_resp_set_type(req, "text/plain");
-    const esp_err_t err = httpd_resp_sendstr(req, url);
+    const esp_err_t err = httpd_resp_sendstr(req, to);
     return keeps ? err : ESP_FAIL;
 }
 
@@ -740,12 +748,13 @@ static bool dhcp_options(esp_netif_t *ap)
         esp_netif_dhcp_status_t status  = ESP_NETIF_DHCP_INIT;
         uint8_t                 offered = 0;
         up.dhcp_stopped = esp_netif_dhcps_get_status(ap, &status) == ESP_OK && status == ESP_NETIF_DHCP_STOPPED;
-        if (!up.dhcp_stopped) {
-            esp_netif_dhcps_option(ap, ESP_NETIF_OP_GET, ESP_NETIF_DOMAIN_NAME_SERVER, &offered, sizeof(offered));
-            /* a range of leases outside 4.3.2.x is dropped by the DHCP server when it starts there */
-            up.lease_got = esp_netif_dhcps_option(ap, ESP_NETIF_OP_GET, ESP_NETIF_REQUESTED_IP_ADDRESS, &up.lease_before,
-                                                  sizeof(up.lease_before)) == ESP_OK;
-        }
+        if (!up.dhcp_stopped) esp_netif_dhcps_option(ap, ESP_NETIF_OP_GET, ESP_NETIF_DOMAIN_NAME_SERVER, &offered, sizeof(offered));
+        /*
+         * The range of leases: the DHCP server drops one outside 4.3.2.x when it starts there. It is asked for in any
+         * state; ESP-IDF answers unless the server is stopped, so a range set on a stopped server is not kept.
+         */
+        up.lease_got = esp_netif_dhcps_option(ap, ESP_NETIF_OP_GET, ESP_NETIF_REQUESTED_IP_ADDRESS, &up.lease_before,
+                                              sizeof(up.lease_before)) == ESP_OK;
         up.dns_offered = offered ? OFFER_DNS : 0;
         if (esp_netif_get_dns_info(ap, ESP_NETIF_DNS_MAIN, &up.dns_before) != ESP_OK) memset(&up.dns_before, 0, sizeof(up.dns_before));
         up.dhcp_set = true;
@@ -821,6 +830,7 @@ static bool start(const char *name, const char *pop)
     if (!dhcp_options(up.ap)) return false;
     if (board_setup_failed("esp_netif_get_ip_info", esp_netif_get_ip_info(up.ap, &info))) return false;
     snprintf(url, sizeof(url), "http://" IPSTR "/", IP2STR(&info.ip));
+    snprintf(problem_url, sizeof(problem_url), "%s#" BOARD_SETUP_NETWORK_ID, url);
     if (!dns_start(info.ip.addr)) return false;
     if (board_setup_failed("esp_event_handler_register", esp_event_handler_register(WIFI_EVENT, ESP_EVENT_ANY_ID, on_event, NULL))) return false;
     if (board_setup_failed("esp_event_handler_register", esp_event_handler_register(IP_EVENT, IP_EVENT_STA_GOT_IP, on_event, NULL))) {
@@ -852,6 +862,7 @@ static bool start(const char *name, const char *pop)
         if (board_setup_failed("esp_wifi_start", esp_wifi_start())) return false;
         up.wifi_started = true;
     }
+    first_scan_at = xTaskGetTickCount();
     scan();
     up.server = serve();
     serving   = up.server;
@@ -945,10 +956,11 @@ bool board_setup_portal(const board_setup_t *setup, const char *name, board_setu
         const TickType_t at       = kept_at;
         release();
         /*
-         * while a network is tried the code of the page stays: the phone may leave the access point for a while as it
-         * follows the station to the channel of the router, and comes back
+         * while a network is tried, and once it has connected until the restart, the code of the page stays: the phone
+         * may leave the access point for a while as it follows the station to the channel of the router
          */
-        const bool joined = stations_on(joined_shown) || (joined_shown && now == TRIAL_CONNECTING);
+        const bool busy   = now == TRIAL_CONNECTING || now == TRIAL_CONNECTED || kept_now;
+        const bool joined = stations_on(joined_shown) || (joined_shown && busy);
         if (joined != joined_shown) {
             if (joined) board_setup_show(setup, "Open the page", url, state_of(now, url));
             else board_setup_show(setup, title, qr, state_of(now, name));
