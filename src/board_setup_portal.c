@@ -33,6 +33,10 @@ static const char *TAG = "board_setup";
 #define SCAN_MS 10000
 /* a network tried that has given no outcome in so long has none */
 #define TRY_MS 20000
+/* a network kept leaves the portal up so long for the browser to show the outcome */
+#define KEPT_MS 5000
+/* the station takes a new network after it has left the one before; it is asked again so long */
+#define LEAVE_MS 2000
 /* the DNS task looks so often whether it is to stop */
 #define DNS_LOOK_MS 250
 /* the task that has started the DNS waits so long for it to stop */
@@ -62,7 +66,13 @@ typedef enum {
     TRIAL_FAILED,
 } trial_t;
 
-/* What the handler of the events of Wi-Fi shares with the server and the waiting task: under the lock. */
+/*
+ * Two mutexes. control: the station and the network tried are changed only with it taken, by the server (a network
+ * sent) and by the waiting task (a trial ended, a network kept), so one never undoes the other; the Wi-Fi calls are made
+ * with it. lock: what the handler of the events of Wi-Fi shares, held briefly, taken inside control and never around a
+ * Wi-Fi call; the handler takes only lock, so it never waits for a Wi-Fi call.
+ */
+static SemaphoreHandle_t     control;
 static SemaphoreHandle_t     lock;
 static trial_t               trial;
 static const char           *problem;     /* why the last network tried has not connected */
@@ -71,14 +81,16 @@ static bool                  scanning;
 static board_setup_network_t networks[NETWORKS_MOST];
 static size_t                network_count;
 
-/* The rest belongs to the server, or is read by the waiting task once the server has stopped. */
+/* Under control, or before the server starts and after it stops. */
 static const board_setup_form_t *form;
 static wifi_config_t             kept;      /* the station as it was: its network stays unless another connects */
 static char                      kept_ssid[SSID_MOST + 1];
 static wifi_config_t             trying;
 static TickType_t                tried_at, scanned_at;
 static void                     *held;      /* the values sent with the network tried, which are kept when it connects */
-static bool                      holds, tried_any, kept_new;
+static bool                      holds, tried_any, kept_new, kept_form;
+static TickType_t                kept_at;
+/* Of the server; the waiting task reads it once the server has stopped. */
 static board_setup_asked_t       asked;
 static char                      url[URL_SIZE];
 static volatile bool             done;
@@ -110,6 +122,29 @@ static void take(void)
 static void give(void)
 {
     xSemaphoreGive(lock);
+}
+
+static void hold(void)
+{
+    xSemaphoreTake(control, portMAX_DELAY);
+}
+
+static void release(void)
+{
+    xSemaphoreGive(control);
+}
+
+/* With control: the station leaves its network and takes the config; while it is still leaving it is asked again. */
+static esp_err_t set_station(const wifi_config_t *config)
+{
+    esp_wifi_disconnect();
+    esp_err_t err = ESP_OK;
+    for (int waited = 0;; waited += LOOK_MS) {
+        err = esp_wifi_set_config(WIFI_IF_STA, (wifi_config_t *)config);
+        if (err != ESP_ERR_WIFI_STATE || waited >= LEAVE_MS) break;
+        vTaskDelay(pdMS_TO_TICKS(LOOK_MS));
+    }
+    return err;
 }
 
 static const char *problem_of(uint8_t reason)
@@ -191,32 +226,69 @@ static void on_event(void *arg, esp_event_base_t base, int32_t id, void *data)
 static void scan(void)
 {
     const TickType_t now = xTaskGetTickCount();
+    hold();
     take();
-    const bool starts = !scanning && trial != TRIAL_CONNECTING && (!scanned_at || (TickType_t)(now - scanned_at) >= pdMS_TO_TICKS(SCAN_MS));
+    const bool starts = !scanning && trial != TRIAL_CONNECTING && !kept_new &&
+                        (!scanned_at || (TickType_t)(now - scanned_at) >= pdMS_TO_TICKS(SCAN_MS));
     if (starts) scanning = true;
     give();
-    if (!starts) return;
-    scanned_at          = now ? now : 1;
-    const esp_err_t err = esp_wifi_scan_start(NULL, false);
-    if (err != ESP_OK) {
-        ESP_LOGW(TAG, "esp_wifi_scan_start: %s", esp_err_to_name(err));
-        take();
-        scanning = false;
-        give();
+    if (starts) {
+        scanned_at          = now ? now : 1;
+        const esp_err_t err = esp_wifi_scan_start(NULL, false);
+        if (err != ESP_OK) {
+            ESP_LOGW(TAG, "esp_wifi_scan_start: %s", esp_err_to_name(err));
+            take();
+            scanning = false;
+            give();
+        }
     }
+    release();
 }
 
-/* A network tried too long has no connection. */
-static void expire(void)
+/*
+ * The trial ends whatever the browser does: a network tried too long has no connection, and one connected is kept in
+ * flash with the values sent with it. Called by the waiting task and by the pages.
+ */
+static void settle(void)
 {
+    hold();
     take();
-    const bool expires = trial == TRIAL_CONNECTING && (TickType_t)(xTaskGetTickCount() - tried_at) >= pdMS_TO_TICKS(TRY_MS);
+    const trial_t now     = trial;
+    const bool    expires = now == TRIAL_CONNECTING && (TickType_t)(xTaskGetTickCount() - tried_at) >= pdMS_TO_TICKS(TRY_MS);
     if (expires) {
         trial   = TRIAL_FAILED;
         problem = "no connection";
     }
     give();
     if (expires) esp_wifi_disconnect();
+    if (now == TRIAL_CONNECTED && !kept_new) {
+        if (board_setup_failed("esp_wifi_set_storage", esp_wifi_set_storage(WIFI_STORAGE_FLASH)) ||
+            board_setup_failed("esp_wifi_set_config", esp_wifi_set_config(WIFI_IF_STA, &trying))) {
+            esp_wifi_set_storage(WIFI_STORAGE_RAM);
+            esp_wifi_disconnect();
+            take();
+            trial   = TRIAL_FAILED;
+            problem = "no connection";
+            give();
+        } else {
+            kept_new  = true;
+            kept_at   = xTaskGetTickCount();
+            kept_form = board_setup_form_put(form, held) == ESP_OK;
+            ESP_LOGI(TAG, "\"%s\" is connected and kept", tried);
+        }
+    }
+    release();
+}
+
+/* Whether a network is tried, or kept: the browser is shown that, not the form. */
+static bool trial_open(void)
+{
+    hold();
+    take();
+    const bool open = trial == TRIAL_CONNECTING || kept_new;
+    give();
+    release();
+    return open;
 }
 
 /* The page: the values sent with the network tried last, or those kept; the network in the field and the list. */
@@ -229,7 +301,8 @@ typedef struct {
 static esp_err_t on_get(httpd_req_t *req)
 {
     opened = xTaskGetTickCount();
-    expire();
+    settle();
+    if (trial_open()) return board_setup_http_redirect(req, "303 See Other", "/connecting");
     scan();
     shown_t *shown  = malloc(sizeof(*shown));
     void    *values = malloc(form->size);
@@ -238,8 +311,8 @@ static esp_err_t on_get(httpd_req_t *req)
         free(values);
         return httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "Out of memory");
     }
+    hold();
     if (holds) memcpy(values, held, form->size);
-    else board_setup_form_get(form, values);
     snprintf(shown->current, sizeof(shown->current), "%s", holds ? tried : kept_ssid);
     take();
     memcpy(shown->list, networks, network_count * sizeof(networks[0]));
@@ -250,22 +323,27 @@ static esp_err_t on_get(httpd_req_t *req)
         .problem = trial == TRIAL_FAILED ? problem : NULL,
     };
     give();
+    const bool from_held = holds;
+    release();
+    if (!from_held) board_setup_form_get(form, values);
     const esp_err_t err = board_setup_http_page(req, form, values, board_setup_network_send, &shown->view);
     free(values);
     free(shown);
     return err;
 }
 
-/* The network the form names, unless it is the one kept and no password is given: then the form is kept at once. */
-static bool try_network(httpd_req_t *req, const board_setup_commands_t *commands, const void *values, esp_err_t *err)
+/* With control: a network tried; the values sent with it are held until it connects. */
+static void try_held(const char *ssid, const char *password, const void *values)
 {
-    const char  *ssid     = commands->wifi_ssid ? commands->wifi_ssid : "";
-    const char  *password = commands->wifi_password ? commands->wifi_password : "";
     const size_t length = strlen(ssid), password_length = strlen(password);
-    if (!length || (!password_length && strcmp(ssid, kept_ssid) == 0)) return false;
-
     memcpy(held, values, form->size);
     holds = tried_any = true;
+    /* the events of the network tried before no longer count */
+    take();
+    trial    = TRIAL_NONE;
+    scanning = false; /* a scan stopped may not say so: the next one is not waited for */
+    give();
+    esp_wifi_scan_stop();
     memset(&trying, 0, sizeof(trying));
     const char *why = NULL;
     if (length > SSID_MOST) why = "no such network";
@@ -276,31 +354,30 @@ static bool try_network(httpd_req_t *req, const board_setup_commands_t *commands
         /* of the access points of one name, the strongest, not the first heard */
         trying.sta.scan_method = WIFI_ALL_CHANNEL_SCAN;
         trying.sta.sort_method = WIFI_CONNECT_AP_BY_SIGNAL;
-        /* a scan stopped may not say so: the next one is not waited for */
-        esp_wifi_scan_stop();
-        take();
-        scanning = false;
-        give();
-        esp_wifi_disconnect();
-        const esp_err_t set = esp_wifi_set_config(WIFI_IF_STA, &trying);
-        if (set != ESP_OK) why = set == ESP_ERR_WIFI_PASSWORD ? "wrong password" : "no connection";
-        board_setup_failed("esp_wifi_set_config", set);
     }
+    const esp_err_t set = set_station(why ? &kept : &trying);
+    board_setup_failed("esp_wifi_set_config", set);
+    if (!why && set != ESP_OK) why = set == ESP_ERR_WIFI_PASSWORD ? "wrong password" : "no connection";
+    if (!why && board_setup_failed("esp_wifi_connect", esp_wifi_connect())) why = "no connection";
     take();
     snprintf(tried, sizeof(tried), "%.*s", SSID_MOST, ssid);
     trial    = why ? TRIAL_FAILED : TRIAL_CONNECTING;
     problem  = why;
     tried_at = xTaskGetTickCount();
     give();
-    if (!why) {
-        ESP_LOGI(TAG, "connecting to \"%s\"", tried);
-        if (board_setup_failed("esp_wifi_connect", esp_wifi_connect())) {
-            take();
-            trial   = TRIAL_FAILED;
-            problem = "no connection";
-            give();
-        }
-    }
+    if (!why) ESP_LOGI(TAG, "connecting to \"%s\"", tried);
+}
+
+/* The network the form names, unless it is the one kept and no password is given: then the form is kept at once. */
+static bool try_network(httpd_req_t *req, const board_setup_commands_t *commands, const void *values, esp_err_t *err)
+{
+    const char *ssid     = commands->wifi_ssid ? commands->wifi_ssid : "";
+    const char *password = commands->wifi_password ? commands->wifi_password : "";
+    if (!*ssid || (!*password && strcmp(ssid, kept_ssid) == 0)) return false;
+    hold();
+    /* a network kept already ends the portal: nothing more is tried */
+    if (!kept_new) try_held(ssid, password, values);
+    release();
     *err = board_setup_http_redirect(req, "303 See Other", "/connecting");
     return true;
 }
@@ -311,29 +388,22 @@ static esp_err_t on_post(httpd_req_t *req)
     return board_setup_http_post(req, form, NETWORK_BODY, try_network, &asked);
 }
 
-/* The network has connected: it is kept in flash now, and the values sent with it. */
-static esp_err_t keep(httpd_req_t *req)
-{
-    if (board_setup_failed("esp_wifi_set_storage", esp_wifi_set_storage(WIFI_STORAGE_FLASH)) ||
-        board_setup_failed("esp_wifi_set_config", esp_wifi_set_config(WIFI_IF_STA, &trying))) {
-        return httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "The network is not saved");
-    }
-    kept_new = true;
-    ESP_LOGI(TAG, "\"%s\" is connected and kept", tried);
-    const bool      saved = board_setup_form_put(form, held) == ESP_OK;
-    const esp_err_t err   = board_setup_http_text(req, "Wi-Fi", "", saved ? "Connected. The device restarts." : "Connected, but the settings are not saved. The device restarts.", "");
-    done                  = true;
-    return err;
-}
-
 static esp_err_t on_connecting(httpd_req_t *req)
 {
     opened = xTaskGetTickCount();
-    expire();
+    settle();
+    hold();
     take();
     const trial_t now = trial;
     give();
-    if (now == TRIAL_CONNECTED) return keep(req);
+    const bool kept = kept_new, saved = kept_form;
+    release();
+    if (kept) {
+        const esp_err_t err = board_setup_http_text(req, "Wi-Fi", "",
+                                                    saved ? "Connected. The device restarts." : "Connected, but the settings are not saved. The device restarts.", "");
+        done = true;
+        return err;
+    }
     if (now != TRIAL_CONNECTING) return board_setup_http_redirect(req, "303 See Other", "/");
     /* the page asks again by itself until there is an outcome */
     return board_setup_http_text(req, "Wi-Fi", "<meta http-equiv=\"refresh\" content=\"2\">", "Connecting to the network…", "");
@@ -387,26 +457,34 @@ static httpd_handle_t serve(void)
     return server;
 }
 
-/* The DNS: every question of an address is answered with the device's. */
-static volatile bool     dns_stops;
-static SemaphoreHandle_t dns_stopped;
-static uint32_t          dns_address; /* in the order of the network */
+/*
+ * The DNS: every question of an address is answered with the device's. Each start has its own state, given to its task:
+ * a task that has not stopped in time is left with it, and cleans up only its own.
+ */
+typedef struct {
+    int               sock;
+    uint32_t          address; /* in the order of the network */
+    volatile bool     stops;
+    SemaphoreHandle_t stopped;
+    uint8_t           query[DNS_SIZE], answer[DNS_SIZE];
+} dns_t;
+
+static dns_t *dns;
 
 static void dns_task(void *arg)
 {
-    static uint8_t query[DNS_SIZE], answer[DNS_SIZE];
-    const int      sock = (int)(intptr_t)arg;
-    while (!dns_stops) {
+    dns_t *const self = arg;
+    while (!self->stops) {
         struct sockaddr_in from;
         socklen_t          from_size = sizeof(from);
-        const int          length    = recvfrom(sock, query, sizeof(query), 0, (struct sockaddr *)&from, &from_size);
+        const int length = recvfrom(self->sock, self->query, sizeof(self->query), 0, (struct sockaddr *)&from, &from_size);
         if (length <= 0) continue; /* the time to look whether to stop */
-        const size_t size = board_setup_dns_answer(query, (size_t)length, dns_address, answer, sizeof(answer));
-        if (size) sendto(sock, answer, size, 0, (struct sockaddr *)&from, from_size);
+        const size_t size = board_setup_dns_answer(self->query, (size_t)length, self->address, self->answer, sizeof(self->answer));
+        if (size) sendto(self->sock, self->answer, size, 0, (struct sockaddr *)&from, from_size);
     }
     /* the socket is closed by the task that reads it, so no other can be given its number meanwhile */
-    close(sock);
-    xSemaphoreGive(dns_stopped);
+    close(self->sock);
+    xSemaphoreGive(self->stopped);
     vTaskDelete(NULL);
 }
 
@@ -414,41 +492,42 @@ static bool dns_start(uint32_t address)
 {
     const struct sockaddr_in at      = {.sin_family = AF_INET, .sin_port = htons(DNS_PORT), .sin_addr.s_addr = address};
     const struct timeval     timeout = {.tv_sec = 0, .tv_usec = DNS_LOOK_MS * 1000};
-    const int                sock    = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
-    if (sock < 0) {
-        ESP_LOGE(TAG, "socket: errno %d", errno);
+    dns_t                   *self    = calloc(1, sizeof(*self));
+    if (!self || !(self->stopped = xSemaphoreCreateBinary())) {
+        ESP_LOGE(TAG, "the DNS: no memory");
+        free(self);
         return false;
     }
-    if (setsockopt(sock, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout)) != 0 || bind(sock, (const struct sockaddr *)&at, sizeof(at)) != 0) {
+    self->address = address;
+    self->sock    = socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+    if (self->sock < 0 || setsockopt(self->sock, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof(timeout)) != 0 ||
+        bind(self->sock, (const struct sockaddr *)&at, sizeof(at)) != 0) {
         ESP_LOGE(TAG, "the DNS on port %d: errno %d", DNS_PORT, errno);
-        close(sock);
-        return false;
-    }
-    dns_stops   = false;
-    dns_address = address;
-    dns_stopped = xSemaphoreCreateBinary();
-    if (!dns_stopped || xTaskCreate(dns_task, "board_setup_dns", DNS_STACK, (void *)(intptr_t)sock, tskIDLE_PRIORITY + 1, NULL) != pdPASS) {
+    } else if (xTaskCreate(dns_task, "board_setup_dns", DNS_STACK, self, tskIDLE_PRIORITY + 1, NULL) != pdPASS) {
         ESP_LOGE(TAG, "the DNS task: no memory");
-        if (dns_stopped) vSemaphoreDelete(dns_stopped);
-        dns_stopped = NULL;
-        close(sock);
-        return false;
+    } else {
+        dns = self;
+        return true;
     }
-    return true;
+    if (self->sock >= 0) close(self->sock);
+    vSemaphoreDelete(self->stopped);
+    free(self);
+    return false;
 }
 
 static void dns_stop(void)
 {
-    if (!dns_stopped) return;
-    dns_stops = true;
-    if (xSemaphoreTake(dns_stopped, pdMS_TO_TICKS(DNS_STOP_MS)) != pdTRUE) {
-        /* the task still has the semaphore to give: it is left, not deleted under it */
+    dns_t *const self = dns;
+    dns               = NULL;
+    if (!self) return;
+    self->stops = true;
+    if (xSemaphoreTake(self->stopped, pdMS_TO_TICKS(DNS_STOP_MS)) != pdTRUE) {
+        /* the task still uses its state: it is left to it, not freed under it, and the task ends by itself */
         ESP_LOGW(TAG, "the DNS task has not stopped");
-        dns_stopped = NULL;
         return;
     }
-    vSemaphoreDelete(dns_stopped);
-    dns_stopped = NULL;
+    vSemaphoreDelete(self->stopped);
+    free(self);
 }
 
 /* The access point gives its own address as the DNS, and the address of the portal (DHCP option 114, RFC 8910). */
@@ -482,8 +561,9 @@ static void stop(void)
         esp_event_handler_unregister(WIFI_EVENT, ESP_EVENT_ANY_ID, on_event);
         esp_event_handler_unregister(IP_EVENT, IP_EVENT_STA_GOT_IP, on_event);
     }
-    /* a network tried and not kept leaves the station as it was; flash has kept it all along */
-    if (tried_any && !kept_new) board_setup_failed("esp_wifi_set_config", esp_wifi_set_config(WIFI_IF_STA, &kept));
+    /* the server and the handler are gone: only this task changes the station now */
+    /* a network tried and not kept leaves the station as it was, the trial ended first; flash has kept it all along */
+    if (tried_any && !kept_new) board_setup_failed("esp_wifi_set_config", set_station(&kept));
     board_setup_failed("esp_wifi_set_storage", esp_wifi_set_storage(WIFI_STORAGE_FLASH));
     if (up.wifi_started) board_setup_failed("esp_wifi_stop", esp_wifi_stop());
     if (up.mode_set) board_setup_failed("esp_wifi_set_mode", esp_wifi_set_mode(up.mode));
@@ -491,7 +571,8 @@ static void stop(void)
     free(held);
     held = NULL;
     vSemaphoreDelete(lock);
-    lock = NULL;
+    vSemaphoreDelete(control);
+    lock = control = NULL;
 }
 
 /* The access point and all on it; false when something does not start, and the log says what. */
@@ -569,19 +650,21 @@ bool board_setup_portal(const board_setup_t *setup, const char *name, board_setu
         return false;
     }
     form = setup->form ? setup->form : &own_form;
-    lock = xSemaphoreCreateMutex();
-    held = malloc(form->size);
-    if (!lock || !held) {
+    lock    = xSemaphoreCreateMutex();
+    control = xSemaphoreCreateMutex();
+    held    = malloc(form->size);
+    if (!lock || !control || !held) {
         ESP_LOGE(TAG, "the portal: no memory");
         if (lock) vSemaphoreDelete(lock);
+        if (control) vSemaphoreDelete(control);
         free(held);
-        lock = held = NULL;
+        lock = control = held = NULL;
         return false;
     }
     trial    = TRIAL_NONE;
     problem  = NULL;
     tried[0] = 0;
-    scanning = holds = tried_any = kept_new = done = false;
+    scanning = holds = tried_any = kept_new = kept_form = done = false;
     network_count = 0;
     scanned_at    = 0;
     asked         = (board_setup_asked_t){0};
@@ -595,24 +678,33 @@ bool board_setup_portal(const board_setup_t *setup, const char *name, board_setu
         ESP_LOGI(TAG, "Wi-Fi setup on the access point %s, password %s: the page is %s", name, setup->pop, url);
         board_setup_show(setup, why == BOARD_SETUP_PORTAL_SETTINGS ? "Settings: scan with the camera" : "Wi-Fi: scan with the camera", qr, name);
     }
+    bool kept = false;
     for (trial_t shown = TRIAL_NONE; runs && !done;) {
-        if (wait_ms && (TickType_t)(xTaskGetTickCount() - opened) >= pdMS_TO_TICKS(wait_ms)) {
-            ESP_LOGI(TAG, "nobody has come to the portal");
-            break;
-        }
+        settle();
+        hold();
         take();
         const trial_t now = trial;
         give();
+        kept                = kept_new;
+        const TickType_t at = kept_at;
+        release();
         if (now != shown) board_setup_screen_state(setup->screen, state_of(now, name));
         shown = now;
+        /* a network kept ends the portal, once the browser has shown it or has had the time to */
+        if (kept && (TickType_t)(xTaskGetTickCount() - at) >= pdMS_TO_TICKS(KEPT_MS)) break;
+        if (!kept && wait_ms && (TickType_t)(xTaskGetTickCount() - opened) >= pdMS_TO_TICKS(wait_ms)) {
+            ESP_LOGI(TAG, "nobody has come to the portal");
+            break;
+        }
         vTaskDelay(pdMS_TO_TICKS(LOOK_MS));
     }
     if (done) vTaskDelay(pdMS_TO_TICKS(LAST_MS));
     stop();
+    kept = kept_new;
     if (asked.clears_all && setup->form) {
         ESP_LOGI(TAG, "everything is cleared");
         board_setup_form_erase(setup->form);
     }
     if (asked.clears_all || asked.clears_wifi) board_setup_forget();
-    return done;
+    return done || kept;
 }
