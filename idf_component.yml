@@ -31,17 +31,18 @@ dependencies:
   idf:
     version: ">=5.5"
   jef-sure/dgx:
-    version: "^0.12.13"  # the display of the setup; below 0.13, whose calls may differ
+    version: "^0.12.21"  # the display of the setup and the Tcl commands; below 0.13, whose calls may differ
     require: public
   espressif/mdns:
     version: "^1.4.0"
     rules:
       - if: "target != linux"
+  # with either way of the setup, as a requirement is: only the build over BLE links it. A rule by the way would make
+  # ESP-IDF 5.5 warn at each configuration, as the first pass of the component manager has no sdkconfig yet.
   espressif/network_provisioning:
     version: "^1.4.0"
     rules:
       - if: "target != linux"
-      - if: "$CONFIG{BOARD_SETUP_BY_AP} == False"  # the setup over BLE only; BOARD_SETUP_BY_AP is in the configuration of every chip
 
 files:
   # only what is listed goes into the archive

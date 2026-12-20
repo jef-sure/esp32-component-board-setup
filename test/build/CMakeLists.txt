@@ -13,7 +13,7 @@ set(EXTRA_COMPONENT_DIRS "${BOARD_SETUP_COMPONENT_DIR}")
 # the configuration of each build directory stays in it, so the builds do not share one
 set(SDKCONFIG ${CMAKE_BINARY_DIR}/sdkconfig)
 include($ENV{IDF_PATH}/tools/cmake/project.cmake)
-# a lock of each build directory: the manifest of the component has a rule by the way of the setup, which the
-# component manager solves again only for a lock it has not seen
+# a lock of each build directory: the builds are of different chips, and the component manager solves a lock of
+# another chip again
 idf_build_set_property(DEPENDENCIES_LOCK ${CMAKE_BINARY_DIR}/dependencies.lock)
 project(board_setup_build)
