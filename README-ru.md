@@ -40,7 +40,8 @@ void app_main(void)
 - `name` даёт устройству имена по трём последним байтам MAC-адреса: `CLOCK-A1B2C3` в BLE и у точки доступа,
   `clock-a1b2c3` в сети.
 - `pop` - подтверждение владения (proof of possession). Его несёт QR-код, поэтому это не секрет: оно связывает телефон с
-  этим устройством. Для точки доступа это её пароль, и в нём должно быть от 8 до 63 символов.
+  этим устройством. В BLE ни в `pop`, ни в `name` не должно быть `"` и `\`, иначе настройка не запустится. Для точки
+  доступа `pop` - её пароль, из любых символов, и в нём должно быть от 8 до 63 символов.
 - `screen` - `dgx_screen_t *` из [jef-sure/dgx](https://components.espressif.com/components/jef-sure/dgx), которую
   компонент приносит. NULL - картинки нет. Тогда в BLE устройство выбирают в приложении по имени, а подтверждение вводят
   руками; к точке доступа телефон подключают по её имени, с `pop` в качестве пароля.
@@ -149,7 +150,7 @@ void settings_options_timezones(board_setup_options_t *to, const settings_t *now
 ```tcl
 set s [board_setup get]
 if {[dict get $s brightness] < 10} { board_setup put {brightness 10} }
-board_setup put [list weather_key $key auto_location 0]
+board_setup put [list weather_key "a1b2 c3d4" auto_location 0]
 ```
 
 `put` проверяет значение так же, как страница: длину в байтах, `min` и `max`, варианты `select`, в том числе из

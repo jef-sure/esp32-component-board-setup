@@ -39,8 +39,9 @@ void app_main(void)
 
 - `name` gives the device its names by the last three bytes of its MAC address: `CLOCK-A1B2C3` over BLE or as the access
   point, `clock-a1b2c3` in the network.
-- `pop` is the proof of possession. The QR code carries it, so it is no secret: it pairs the phone with this device. On
-  the access point it is the password of the access point and must have 8 to 63 characters.
+- `pop` is the proof of possession. The QR code carries it, so it is no secret: it pairs the phone with this device.
+  Over BLE neither `pop` nor `name` may have `"` or `\`, or the setup does not start. On the access point `pop` is the
+  password of the access point, any characters, and must have 8 to 63 of them.
 - `screen` is a `dgx_screen_t *` of [jef-sure/dgx](https://components.espressif.com/components/jef-sure/dgx), which the
   component brings. NULL: no picture. Over BLE the device is then chosen in the application by its name, with the proof
   of possession typed; on the access point the phone joins it by its name, with `pop` as the password.
@@ -150,7 +151,7 @@ With `CONFIG_DGX_ENABLE_TCL=y` (DGX 0.12.21 or later) the Tcl interpreter of DGX
 ```tcl
 set s [board_setup get]
 if {[dict get $s brightness] < 10} { board_setup put {brightness 10} }
-board_setup put [list weather_key $key auto_location 0]
+board_setup put [list weather_key "a1b2 c3d4" auto_location 0]
 ```
 
 `put` checks a value as the page does: the length in bytes, `min` and `max`, the options of a `select`, those of

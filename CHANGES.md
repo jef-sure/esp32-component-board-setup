@@ -18,8 +18,8 @@
   `settings`, and `get` and `put` of the form as a dictionary. `put` works as `settings_put()`.
 - Built with ESP-IDF 6.1 for ESP32-S3 over BLE and on the access point, for ESP32, S2, C3 and C6 on the access point,
   for S3 with Tcl, and for the computer with Tcl, where the commands are tested (`test/tcl`); with 5.5.5 for ESP32, S3
-  and C3 over BLE and on the access point. The form and the texts of the portal (the DNS answer, the QR code, the
-  network section of the page) are tested on the computer (`test/host`).
+  and C3 over BLE and on the access point, and for S2 on the access point. The form and the texts of the portal (the DNS
+  answer, the QR code, the network section of the page) are tested on the computer (`test/host`).
 
 ## 0.0.2 - 2026-11-29
 
