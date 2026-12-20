@@ -11,21 +11,22 @@ a wall - to someone as a gift, you have to either teach that person to compile t
 and its password, and for everything else the program needs.
 
 board-setup keeps all of that out of the firmware. The project configuration holds only the hardware; the network and
-the settings of the program are kept in NVS on the device and survive reflashing. They are set in two ways, and neither
-needs a computer: the Wi-Fi network from a phone - in the browser of any phone on an access point of the device, or
-over BLE with the ESP BLE Provisioning app of Espressif - and the rest on a web page that the device serves itself. Once
+the settings of the program are kept in NVS on the device and survive reflashing. They are set in two places, and
+neither needs a computer: the Wi-Fi network from a phone - in its browser on an access point of the device, or over BLE
+with the ESP BLE Provisioning app of Espressif - and the rest on a web page that the device serves itself. Once
 connected, the device sets its clock from a time server. The program, in C or in Tcl, only reads its settings.
 
 The page is an ordinary HTML file of the program, with its form: you can open it from disk, edit it in any editor and
 hand it to a web designer. At build time it is cut into pieces around the values of the form, and the device sends it
 from flash, the values put in.
 
-On first power-up the program finds that it has no network and shows a QR code: for the phone's camera, which joins
-the access point of the device and opens the page to choose the network, or for the ESP BLE Provisioning app. Once Wi-Fi
-is set, the device restarts in that network and runs the program. The rest of the settings, such as the location or the
-key of a weather service, are entered through a web interface. To turn it on, the owner presses a button of the
-program: the device restarts, joins its network and shows a QR code with the address of the page, and the same address
-as text. As soon as the form is sent, the web interface turns off and the device restarts with the new settings.
+On first power-up the program finds that it has no network and shows a QR code: for the phone's camera, which joins the
+access point of the device and opens the page to choose the network, with the form of the program below it, or for the
+ESP BLE Provisioning app. Once Wi-Fi is set, the device restarts in that network and runs the program. The rest of the
+settings, such as the location or the key of a weather service, are entered through a web interface. To turn it on, the
+owner presses a button of the program: the device restarts, joins its network and shows a QR code with the address of
+the page, and the same address as text. As soon as the form is sent, the web interface turns off and the device restarts
+with the new settings.
 
 The way the phone gives the network is chosen at build time:
 
@@ -35,8 +36,7 @@ The way the phone gives the network is chosen at build time:
 - Over BLE, the default on chips that have it. The display shows a QR code; the application ESP BLE Provisioning of
   Espressif (Google Play, App Store) reads it, and the phone gives the device a network over BLE.
 
-The device keeps the network, restarts and runs the program: connected in the background, its clock set from a time
-server. The access point or Bluetooth works only during the setup, so the program has its memory.
+The access point or Bluetooth works only during the setup, so the program has its memory.
 
 ## Use
 
@@ -137,7 +137,7 @@ messages of the portal are in English.
 - The field "Other network" below the list takes a network that is not in it, such as a hidden one. The browser lets
   32 characters be typed there; a name longer than 32 bytes gets "no such network". A name typed there is taken instead
   of the one chosen in the list.
-- Then the password, up to 64 characters, and the checkbox "Show the password". A password of 1 to 7 characters is
+- Then the password, up to 64 characters, and the checkbox "Show the password". A password of 1 to 7 bytes is
   refused at once as "wrong password"; one of 64 characters is taken only as a key in hex.
 
 The section is a `<fieldset class="board-setup-wifi" id="board-setup-wifi">` with a small style of its own: rows 44 px
@@ -185,38 +185,65 @@ board_setup_form(settings.html)
 
 ```html
 <form method="post">
+    <input type="text" name="host_name" maxlength="32">
     <input type="text" name="weather_key" maxlength="47">
     <input type="checkbox" name="auto_location" checked>
     <input type="number" name="brightness" min="1" max="100" value="80">
-    <select name="timezone" data-options="timezones"></select>
+    <select name="timezone" data-options="timezones">
+        <option value="UTC0">UTC</option>
+    </select>
+    <label><input type="checkbox" name="clear_wifi"> Forget the Wi-Fi network</label>
     <button type="submit">Save</button>
     <button type="submit" name="cancel" value="1">Cancel</button>
 </form>
 ```
 
 ```c
+#include <stdlib.h>
+#include <time.h>
+
 #include "board_setup.h"
 #include "settings.h" /* made from settings.html */
 
 extern dgx_screen_t *screen;
 
+/* the options after UTC, when the page is served, and to check a time zone sent */
 void settings_options_timezones(board_setup_options_t *to, const settings_t *now)
 {
     board_setup_option(to, "CET-1CEST,M3.5.0,M10.5.0/3", "Berlin");
+    board_setup_option(to, "MSK-3", "Moscow");
 }
 
 void app_main(void)
 {
     settings_t settings;
-    settings_get(&settings); /* char weather_key[48], bool auto_location, int32_t brightness, char timezone[64] */
+    /* char host_name[33], char weather_key[48], bool auto_location, int32_t brightness, char timezone[64] */
+    settings_get(&settings);
+    setenv("TZ", settings.timezone, 1);
+    tzset();
     board_setup_start(&(board_setup_t){.name = "CLOCK", .pop = "morphing", .screen = screen, .form = &settings_form});
+    /* the program uses settings.brightness, settings.weather_key and the rest */
 }
 ```
+
+The values written in the HTML - `value`, `checked`, `selected`, or the first option - are the start values: the
+structure has them until something is saved, and `clear_all` brings them back. When the device serves the page, it puts
+the values kept in NVS in their place, so the page shows what is saved; the file opened from the disk shows the start
+values. A form sent is saved in NVS, the device restarts, and `settings_get()` gives the new values in the next boot.
+
+The options of `<select data-options="timezones">` come from the program: after the page's own `UTC`,
+`settings_options_timezones()` adds its own each time the page is served, and the option kept is marked selected. The
+same function is asked again to check a value sent. The value of the option chosen is what the program reads in
+`settings.timezone`; for a time zone it goes into `TZ`, as above.
+
+`host_name` gives the device its name in the network, and `clear_wifi` forgets the network so that another one can be
+chosen; both are told below.
 
 The name of the file gives the names in C, so it must be a C identifier of at most 15 characters, the length of a key
 of NVS. From `settings.html` the build makes `settings.h` and `settings.c` in the build directory and compiles them into
 the component that calls `board_setup_form()`; the directory of the header is public, so the components that require
-that one include `settings.h` too. `settings.h` brings `board_setup_form.h`, not `board_setup.h`. It has:
+that one include `settings.h` too. That component needs a source file of its own: a component without any is an
+interface library, which takes no sources. `settings.h` brings `board_setup_form.h`, not `board_setup.h`. It has:
 
 ```c
 typedef struct settings_t { /* the fields of the form, in their order */ } settings_t;
@@ -256,8 +283,8 @@ the phone for 3 minutes, and the network kept stays unless the phone gives anoth
 comes up on it at once, with the section Wi-Fi, for the same 5 minutes, its QR code titled "Settings: scan with the
 camera".
 
-The page in the home network has no section Wi-Fi: another network is chosen with the command `clear_wifi`, or when the
-network kept is not reached.
+The page in the home network has no section Wi-Fi: another network is chosen with the command `clear_wifi`, as in the
+example, or when the network kept is not reached.
 
 Without a form, or with no network kept, the call starts the setup of the network instead: over BLE for 3 minutes, on
 the access point for 5. With `without_network = true` a device that keeps no network runs the program, and this call is
@@ -275,7 +302,7 @@ the way to set it up.
 | `data-placeholder="x"` | the placeholder is the text of `settings_text_x()` |
 | `<form data-saved>` | `settings_saved(before, after)` is called before the settings are kept |
 | `host_name` | a text field: the name of the device in the network too, see below |
-| `input` `hidden`, `submit`, `button`, `reset`, `image`, and `button` | accepted and not kept |
+| `input` `hidden`, `submit`, `button`, `reset`, `image`, and the element `<button>` | accepted and not kept |
 | `cancel`, `clear_wifi`, `clear_all` | commands, see below |
 | `wifi_ssid`, `wifi_password` | taken by the network section of the access point: an error of the build on any element, with BLE too |
 
@@ -352,8 +379,8 @@ and so does a large program on any chip.
 
 The display over BLE is titled "Wi-Fi: ESP BLE Provisioning". Without the QR code, the application lists only devices
 whose names begin with `PROV_`: on the screen of that list the Android application shows the line "Prefix" with the
-button "Change", where the prefix is set to the program's `name`, such as `CLOCK-`. The iOS application filters by the same prefix
-by default.
+button "Change", where the prefix is set to the program's `name`, such as `CLOCK-`. The iOS application filters by the
+same prefix by default.
 
 On the access point:
 
