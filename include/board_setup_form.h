@@ -45,6 +45,7 @@ typedef enum {
     BOARD_SETUP_SELECTED, /* " selected" when the field has the choice */
     BOARD_SETUP_OPTIONS,  /* the options of the program */
     BOARD_SETUP_TEXT_OF,  /* a text of the program */
+    BOARD_SETUP_NETWORK,  /* the section of the network, when the page is sent with one: right after the tag of the form */
 } board_setup_insert_t;
 
 /* A piece of the page, then what is inserted after it. */

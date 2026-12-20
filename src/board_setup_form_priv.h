@@ -7,7 +7,8 @@
 typedef bool (*board_setup_write_t)(void *ctx, const char *data, size_t size);
 
 typedef struct board_setup_commands {
-    bool cancel, clear_wifi, clear_all;
+    bool        cancel, clear_wifi, clear_all;
+    const char *wifi_ssid, *wifi_password; /* decoded, in the body; NULL when the body has not the field */
 } board_setup_commands_t;
 
 void board_setup_form_start(const board_setup_form_t *form, void *values);
@@ -22,7 +23,16 @@ const board_setup_field_t *board_setup_form_field(const board_setup_form_t *form
 /* The body of a POST, taken apart in place, into the values. The field that cannot be taken, or NULL. */
 const board_setup_field_t *board_setup_form_read(const board_setup_form_t *form, void *values, char *body, board_setup_commands_t *commands);
 
-bool board_setup_form_send(const board_setup_form_t *form, const void *values, board_setup_write_t write, void *ctx);
+/* Sends the section of the network of the portal; false: no more of the page can be sent. */
+typedef bool (*board_setup_network_send_t)(void *network, board_setup_write_t write, void *ctx);
+
+/* The page; a network of NULL leaves the place of its section empty. */
+bool board_setup_form_send(const board_setup_form_t *form, const void *values, board_setup_network_send_t network, void *network_ctx,
+                           board_setup_write_t write, void *ctx);
+
+/* A value put in as the page would take it; false: it is not allowed, and the values are as they were. */
+bool board_setup_form_set_text(const board_setup_form_t *form, const board_setup_field_t *field, void *values, const char *text);
+bool board_setup_form_set_int(const board_setup_field_t *field, void *values, int32_t number);
 
 /*
  * The record: each field by its name, so the form may gain, lose and reorder its fields. Returns the bytes it takes; with

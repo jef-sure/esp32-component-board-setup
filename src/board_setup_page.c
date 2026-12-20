@@ -73,7 +73,7 @@ static esp_err_t on_get(httpd_req_t *req)
     httpd_resp_set_type(req, "text/html; charset=utf-8");
     /* what the page shows is as kept now: a browser asks for it again */
     httpd_resp_set_hdr(req, "Cache-Control", "no-store");
-    sent = board_setup_form_send(form, values, write_chunk, chunk) && flush(chunk);
+    sent = board_setup_form_send(form, values, NULL, NULL, write_chunk, chunk) && flush(chunk);
     free(values);
     free(chunk);
     /* a page cut short is not ended, so the browser knows it is not whole */

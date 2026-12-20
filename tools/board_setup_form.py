@@ -13,6 +13,8 @@ from html.parser import HTMLParser
 from pathlib import Path
 
 COMMANDS = ("cancel", "clear_wifi", "clear_all")
+# names the form of the page may not have: the commands, and the network section of the portal
+RESERVED = COMMANDS + ("wifi_ssid", "wifi_password")
 TEXTS = ("text", "email", "url", "tel", "search")
 BUTTONS = ("submit", "button", "reset", "image", "hidden")
 RAW = ("script", "style", "pre", "textarea")  # what is inside stays as it is
@@ -84,6 +86,8 @@ class Page(HTMLParser):
             self.fail(f'"{name}" is not a name of C')
         if name in COMMANDS:
             self.fail(f'"{name}" is a command: a button or a checkbox')
+        if name in RESERVED:
+            self.fail(f'"{name}" is a reserved name: the network section of the page has it')
         if any(f.name == name for f in self.fields):
             self.fail(f'two fields "{name}"')
         field = Field(name, kind, self.getpos()[0])
@@ -191,7 +195,9 @@ class Page(HTMLParser):
             if (attrs.get("enctype") or "application/x-www-form-urlencoded").lower() != "application/x-www-form-urlencoded":
                 self.fail("the enctype of the form is not known")
             self.in_form, self.saved = True, "data-saved" in attrs
-            return self.tag(name, pairs, {"data-saved", "action"}, (('', ' action="/"', ("NOTHING",)),), closed)
+            self.tag(name, pairs, {"data-saved", "action"}, (('', ' action="/"', ("NOTHING",)),), closed)
+            # the network section of the portal goes right after the tag
+            return self.cut("NETWORK")
         if name in ("input", "select", "textarea", "button") and "form" in attrs:
             self.fail("the attribute form is not known: the field stands in the form")
         if self.in_form:

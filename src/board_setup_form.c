@@ -161,16 +161,34 @@ static bool is_allowed(const board_setup_field_t *field, const void *values, con
     return options.found;
 }
 
-static bool take(const board_setup_field_t *field, void *values, const char *value)
+bool board_setup_form_set_text(const board_setup_form_t *form, const board_setup_field_t *field, void *values, const char *text)
+{
+    if (field < form->fields || field >= form->fields + form->field_count || !is_text(field)) return false;
+    if (field->kind == BOARD_SETUP_CHOICE && !is_allowed(field, values, text)) return false;
+    return set_text(field, values, text);
+}
+
+bool board_setup_form_set_int(const board_setup_field_t *field, void *values, int32_t number)
+{
+    if (field->kind == BOARD_SETUP_BOOL) {
+        if (number != 0 && number != 1) return false;
+        set_flag(field, values, number != 0);
+        return true;
+    }
+    if (field->kind != BOARD_SETUP_INT || !in_range(field, number)) return false;
+    set_number(field, values, number);
+    return true;
+}
+
+static bool take(const board_setup_form_t *form, const board_setup_field_t *field, void *values, const char *value)
 {
     char *end;
     switch (field->kind) {
     case BOARD_SETUP_PASSWORD:
-        return !*value || set_text(field, values, value);
+        return !*value || board_setup_form_set_text(form, field, values, value);
     case BOARD_SETUP_TEXT:
-        return set_text(field, values, value);
     case BOARD_SETUP_CHOICE:
-        return is_allowed(field, values, value) && set_text(field, values, value);
+        return board_setup_form_set_text(form, field, values, value);
     case BOARD_SETUP_INT:
         /* a field of numbers left empty has its start value */
         if (!*value) {
@@ -179,9 +197,8 @@ static bool take(const board_setup_field_t *field, void *values, const char *val
         }
         errno             = 0;
         const long number = strtol(value, &end, 10);
-        if (*end || errno || !in_range(field, number)) return false;
-        set_number(field, values, (int32_t)number);
-        return true;
+        /* a number out of 32 bits is not one of the field */
+        return !*end && !errno && number >= INT32_MIN && number <= INT32_MAX && board_setup_form_set_int(field, values, (int32_t)number);
     case BOARD_SETUP_BOOL:
         set_flag(field, values, true);
         return true;
@@ -209,8 +226,10 @@ const board_setup_field_t *board_setup_form_read(const board_setup_form_t *form,
         if (strcmp(name, "cancel") == 0) commands->cancel = true;
         else if (strcmp(name, "clear_wifi") == 0) commands->clear_wifi = true;
         else if (strcmp(name, "clear_all") == 0) commands->clear_all = true;
+        else if (strcmp(name, "wifi_ssid") == 0) commands->wifi_ssid = value;
+        else if (strcmp(name, "wifi_password") == 0) commands->wifi_password = value;
         const board_setup_field_t *field = board_setup_form_field(form, name);
-        if (field && !take(field, values, value) && !bad) bad = field;
+        if (field && !take(form, field, values, value) && !bad) bad = field;
     }
     return bad;
 }
@@ -247,7 +266,8 @@ void board_setup_option(board_setup_options_t *to, const char *value, const char
                write_text(to->write, to->ctx, "</option>");
 }
 
-static bool insert(const board_setup_piece_t *piece, const void *values, board_setup_write_t write, void *ctx)
+static bool insert(const board_setup_piece_t *piece, const void *values, board_setup_network_send_t network, void *network_ctx,
+                   board_setup_write_t write, void *ctx)
 {
     const board_setup_field_t *field = piece->field;
     char                       text[TEXT_MOST] = "";
@@ -273,14 +293,17 @@ static bool insert(const board_setup_piece_t *piece, const void *values, board_s
         piece->text(text, sizeof(text), values);
         text[sizeof(text) - 1] = 0;
         return write_escaped(write, ctx, text);
+    case BOARD_SETUP_NETWORK:
+        return !network || network(network_ctx, write, ctx);
     }
     return false;
 }
 
-bool board_setup_form_send(const board_setup_form_t *form, const void *values, board_setup_write_t write, void *ctx)
+bool board_setup_form_send(const board_setup_form_t *form, const void *values, board_setup_network_send_t network, void *network_ctx,
+                           board_setup_write_t write, void *ctx)
 {
     for (size_t i = 0; i < form->piece_count; ++i) {
-        if (!write_text(write, ctx, form->pieces[i].html) || !insert(&form->pieces[i], values, write, ctx)) return false;
+        if (!write_text(write, ctx, form->pieces[i].html) || !insert(&form->pieces[i], values, network, network_ctx, write, ctx)) return false;
     }
     return true;
 }

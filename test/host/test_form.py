@@ -155,6 +155,25 @@ class FormTest(unittest.TestCase):
         self.assertEqual(self.post(clear_wifi="on"), "clear_wifi same")
         self.assertEqual(self.post(clear_all="on"), "clear_all same")
 
+    def test_network_section_after_form_tag(self):
+        plain, with_net = self.page(), self.run_it("page-net")
+        self.assertNotIn("<!--net-->", plain)
+        self.assertIn('<form method="post" action="/"><!--net-->', with_net)
+        self.assertEqual(with_net.replace("<!--net-->", "", 1), plain)
+
+    def test_wifi_fields_read(self):
+        self.assertEqual(self.run_it("wifi", "wifi_ssid=Caf%C3%A9+%3C1%3E&wifi_password=p%26w"), "ssid=Café <1>\npassword=p&w\n")
+        self.assertEqual(self.run_it("wifi", "brightness=5"), "ssid=(none)\npassword=(none)\n")
+
+    def test_set_text_rules(self):
+        for field, value, answer in (("place", "я" * 20, "ok"), ("place", "я" * 21, "refused"), ("timezone", "Asia/Tokyo", "ok"),
+                                     ("timezone", "Mars/Base", "refused"), ("units", "imperial", "ok"), ("units", "other", "refused"),
+                                     ("api_key", "", "ok"), ("brightness", "100", "ok"), ("brightness", "101", "refused"),
+                                     ("brightness", "x", "refused")):
+            with self.subTest(field=field, value=value):
+                self.assertEqual(self.run_it("set", field, value), answer)
+        self.assertFalse(self.record.exists())
+
     def test_saved_of_the_program(self):
         self.post(timezone="Asia/Tokyo")
         self.post(place="Paris")
@@ -223,6 +242,13 @@ class PageErrorTest(unittest.TestCase):
         ):
             with self.subTest(inside=inside):
                 self.assertIn(text, self.refused(inside))
+
+    def test_reserved_wifi_names(self):
+        for name in ("wifi_ssid", "wifi_password"):
+            with self.subTest(name=name):
+                stderr = self.refused(f'<input name="{name}" maxlength="8">')
+                self.assertIn(":3:", stderr)
+                self.assertIn("reserved", stderr)
 
     def test_line(self):
         self.assertIn(":4:", self.refused('<p>\n<input name="a">'))
