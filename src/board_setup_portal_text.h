@@ -1,0 +1,37 @@
+#pragma once
+
+/* The texts of the access point without ESP-IDF: the DNS answer, the Wi-Fi QR code, the section of the network. */
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#include "board_setup_form_priv.h"
+
+/*
+ * The answer to a DNS query that has one question with a name that is not compressed: an A question of class IN is
+ * answered with the address (as it lies in memory, network order), any other with no answer. Returns the bytes of the
+ * answer, or 0 when the query is not to be answered.
+ */
+size_t board_setup_dns_answer(const uint8_t *query, size_t length, uint32_t address, uint8_t *answer, size_t size);
+
+/* The text of a QR code that joins a phone to the network; false: it does not fit in the size. */
+bool board_setup_wifi_qr(char *out, size_t size, const char *ssid, const char *password);
+
+typedef struct {
+    char   ssid[33];
+    int8_t rssi;
+    bool   open;
+} board_setup_network_t;
+
+/* Takes out the empty names and repeats, the strongest signal of a name stays, strongest first; returns the new count. */
+size_t board_setup_networks_tidy(board_setup_network_t *list, size_t count);
+
+typedef struct {
+    const board_setup_network_t *list;
+    size_t                       count;
+    const char                  *current; /* the name in the field, or NULL */
+    const char                  *problem; /* what went wrong the last time, or NULL */
+} board_setup_network_view_t;
+
+/* The section of the network of the page, for board_setup_network_send_t; the view is a board_setup_network_view_t. */
+bool board_setup_network_send(void *view, board_setup_write_t write, void *ctx);

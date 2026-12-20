@@ -242,7 +242,7 @@ static bool write_text(board_setup_write_t write, void *ctx, const char *text)
 }
 
 /* What HTML reads as its own goes as an entity. */
-static bool write_escaped(board_setup_write_t write, void *ctx, const char *text)
+bool board_setup_write_escaped(board_setup_write_t write, void *ctx, const char *text)
 {
     while (*text) {
         const size_t plain = strcspn(text, "&<>\"'");
@@ -261,8 +261,8 @@ void board_setup_option(board_setup_options_t *to, const char *value, const char
     const bool chosen = strcmp(to->value, value) == 0;
     to->found         = to->found || chosen;
     if (!to->write || !to->sent) return;
-    to->sent = write_text(to->write, to->ctx, "<option value=\"") && write_escaped(to->write, to->ctx, value) &&
-               write_text(to->write, to->ctx, chosen ? "\" selected>" : "\">") && write_escaped(to->write, to->ctx, label) &&
+    to->sent = write_text(to->write, to->ctx, "<option value=\"") && board_setup_write_escaped(to->write, to->ctx, value) &&
+               write_text(to->write, to->ctx, chosen ? "\" selected>" : "\">") && board_setup_write_escaped(to->write, to->ctx, label) &&
                write_text(to->write, to->ctx, "</option>");
 }
 
@@ -276,7 +276,7 @@ static bool insert(const board_setup_piece_t *piece, const void *values, board_s
     case BOARD_SETUP_NOTHING:
         return true;
     case BOARD_SETUP_VALUE:
-        if (is_text(field)) return write_escaped(write, ctx, text_of(field, values));
+        if (is_text(field)) return board_setup_write_escaped(write, ctx, text_of(field, values));
         snprintf(text, sizeof(text), "%ld", (long)number_of(field, values));
         return write_text(write, ctx, text);
     case BOARD_SETUP_CHECKED:
@@ -292,7 +292,7 @@ static bool insert(const board_setup_piece_t *piece, const void *values, board_s
     case BOARD_SETUP_TEXT_OF:
         piece->text(text, sizeof(text), values);
         text[sizeof(text) - 1] = 0;
-        return write_escaped(write, ctx, text);
+        return board_setup_write_escaped(write, ctx, text);
     case BOARD_SETUP_NETWORK:
         return !network || network(network_ctx, write, ctx);
     }

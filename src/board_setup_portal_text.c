@@ -1,0 +1,121 @@
+#include "board_setup_portal_text.h"
+
+#include <string.h>
+
+#define DNS_HEADER 12
+#define DNS_TYPE_A 1
+#define DNS_CLASS_IN 1
+#define DNS_TTL 60
+
+/* the end of the question, or 0 when it is not one name without compression */
+static size_t question_end(const uint8_t *query, size_t length)
+{
+    size_t at = DNS_HEADER;
+    while (at < length && query[at]) {
+        if (query[at] > 63) return 0; /* a pointer or a label that is not allowed */
+        at += 1 + (size_t)query[at];
+        if (at - DNS_HEADER > 255) return 0;
+    }
+    if (at >= length) return 0;
+    at += 1 + 4; /* the zero, the type and the class */
+    return at <= length ? at : 0;
+}
+
+size_t board_setup_dns_answer(const uint8_t *query, size_t length, uint32_t address, uint8_t *answer, size_t size)
+{
+    if (length < DNS_HEADER) return 0;
+    if (query[2] & 0xf8) return 0; /* a response, or not a plain query */
+    if (query[4] != 0 || query[5] != 1) return 0;
+    const size_t end = question_end(query, length);
+    if (!end) return 0;
+    const unsigned type = (unsigned)query[end - 4] << 8 | query[end - 3], class = (unsigned)query[end - 2] << 8 | query[end - 1];
+    const bool a        = type == DNS_TYPE_A && class == DNS_CLASS_IN;
+    const size_t total  = end + (a ? 16 : 0);
+    if (total > size) return 0;
+    memcpy(answer, query, end);
+    answer[2] = 0x80 | 0x04 | (query[2] & 0x01); /* a response, from the authority, the recursion as asked */
+    answer[3] = 0x80;                             /* the recursion is available, no error */
+    memset(answer + 6, 0, 6);
+    if (!a) return end;
+    answer[7] = 1;
+    static const uint8_t record[] = {0xc0, 0x0c, 0, DNS_TYPE_A, 0, DNS_CLASS_IN, 0, 0, 0, DNS_TTL, 0, 4};
+    memcpy(answer + end, record, sizeof record);
+    memcpy(answer + end + sizeof record, &address, 4);
+    return total;
+}
+
+static bool put(char *out, size_t size, size_t *at, char c)
+{
+    if (*at + 1 >= size) return false;
+    out[(*at)++] = c;
+    return true;
+}
+
+static bool put_escaped(char *out, size_t size, size_t *at, const char *text)
+{
+    for (; *text; ++text) {
+        if (strchr("\\;,:\"", *text) && !put(out, size, at, '\\')) return false;
+        if (!put(out, size, at, *text)) return false;
+    }
+    return true;
+}
+
+static bool put_text(char *out, size_t size, size_t *at, const char *text)
+{
+    for (; *text; ++text)
+        if (!put(out, size, at, *text)) return false;
+    return true;
+}
+
+bool board_setup_wifi_qr(char *out, size_t size, const char *ssid, const char *password)
+{
+    size_t at = 0;
+    if (!size) return false;
+    const bool fits = put_text(out, size, &at, "WIFI:T:WPA;S:") && put_escaped(out, size, &at, ssid) && put_text(out, size, &at, ";P:") &&
+                      put_escaped(out, size, &at, password) && put_text(out, size, &at, ";;");
+    out[fits ? at : 0] = 0;
+    return fits;
+}
+
+size_t board_setup_networks_tidy(board_setup_network_t *list, size_t count)
+{
+    /* strongest first; the order of equal signals stays */
+    for (size_t i = 1; i < count; ++i) {
+        const board_setup_network_t now = list[i];
+        size_t                      at  = i;
+        for (; at > 0 && list[at - 1].rssi < now.rssi; --at) list[at] = list[at - 1];
+        list[at] = now;
+    }
+    size_t kept = 0;
+    for (size_t i = 0; i < count; ++i) {
+        bool seen = !list[i].ssid[0];
+        for (size_t k = 0; k < kept && !seen; ++k) seen = strcmp(list[k].ssid, list[i].ssid) == 0;
+        if (!seen) list[kept++] = list[i];
+    }
+    return kept;
+}
+
+static bool write_text(board_setup_write_t write, void *ctx, const char *text)
+{
+    return write(ctx, text, strlen(text));
+}
+
+bool board_setup_network_send(void *view_, board_setup_write_t write, void *ctx)
+{
+    const board_setup_network_view_t *view = view_;
+    if (!write_text(write, ctx, "<fieldset><legend>Wi-Fi</legend><label>Network <input name=\"wifi_ssid\" list=\"board-setup-networks\" value=\"") ||
+        (view->current && !board_setup_write_escaped(write, ctx, view->current)) || !write_text(write, ctx, "\"></label><datalist id=\"board-setup-networks\">"))
+        return false;
+    for (size_t i = 0; i < view->count; ++i) {
+        const board_setup_network_t *network = &view->list[i];
+        if (!write_text(write, ctx, "<option value=\"") || !board_setup_write_escaped(write, ctx, network->ssid)) return false;
+        if (network->open) {
+            if (!write_text(write, ctx, "\" label=\"") || !board_setup_write_escaped(write, ctx, network->ssid) || !write_text(write, ctx, " (open)"))
+                return false;
+        }
+        if (!write_text(write, ctx, "\">")) return false;
+    }
+    if (!write_text(write, ctx, "</datalist><label>Password <input type=\"password\" name=\"wifi_password\" autocomplete=\"off\"></label>")) return false;
+    if (view->problem && (!write_text(write, ctx, "<p>") || !board_setup_write_escaped(write, ctx, view->problem) || !write_text(write, ctx, "</p>"))) return false;
+    return write_text(write, ctx, "</fieldset>");
+}

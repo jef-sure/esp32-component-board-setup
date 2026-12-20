@@ -1,0 +1,150 @@
+#!/usr/bin/env python3
+"""The texts of the portal on the computer: python3 test_portal.py. Needs a C compiler; gcc's sanitizers are on."""
+
+import struct
+import subprocess
+import tempfile
+import unittest
+from html.parser import HTMLParser
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parent.parent
+ADDRESS = "0104a8c0"  # 192.168.4.1 as the host reads it from the bytes c0 a8 04 01
+
+
+def query(name="example.com", kind=1, flags=0x0100, questions=1, ident=0x1234):
+    labels = b"".join(bytes([len(p)]) + p.encode() for p in name.split(".")) + b"\0"
+    return struct.pack(">HHHHHH", ident, flags, questions, 0, 0, 0) + labels + struct.pack(">HH", kind, 1)
+
+
+class Page(HTMLParser):
+    """What a browser would show and send of the network section."""
+
+    def __init__(self, text):
+        super().__init__()
+        self.inputs, self.options, self.paragraphs, self._p = [], [], [], None
+        self.feed(text)
+
+    def handle_starttag(self, tag, pairs):
+        attrs = dict(pairs)
+        if tag == "input":
+            self.inputs.append(attrs)
+        elif tag == "option":
+            self.options.append(attrs)
+        elif tag == "p":
+            self._p = ""
+
+    def handle_data(self, data):
+        if self._p is not None:
+            self._p += data
+
+    def handle_endtag(self, tag):
+        if tag == "p":
+            self.paragraphs.append(self._p)
+            self._p = None
+
+
+class PortalTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.dir = tempfile.TemporaryDirectory()
+        cls.binary = Path(cls.dir.name) / "harness_portal"
+        flags = "-std=gnu11 -Wall -Wextra -Werror -Wno-missing-field-initializers -g -fsanitize=address,undefined".split()
+        subprocess.run(
+            ["gcc", *flags, f"-I{HERE / 'stubs'}", f"-I{ROOT / 'include'}", f"-I{ROOT / 'src'}",
+             str(HERE / "harness_portal.c"), str(ROOT / "src" / "board_setup_portal_text.c"),
+             str(ROOT / "src" / "board_setup_form.c"), "-o", str(cls.binary)],
+            check=True)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.dir.cleanup()
+
+    def run_it(self, *args):
+        result = subprocess.run([str(self.binary), *args], capture_output=True)
+        self.assertEqual(result.returncode, 0, result.stderr.decode())
+        return result.stdout.decode()
+
+    def dns(self, data):
+        out = self.run_it("dns", data.hex(), ADDRESS).strip()
+        return None if out == "none" else bytes.fromhex(out)
+
+    def test_dns_a(self):
+        asked = query()
+        answer = self.dns(asked)
+        self.assertEqual(answer[:2], asked[:2])
+        self.assertEqual(struct.unpack(">HHHH", answer[2:10]), (0x8580, 1, 1, 0))
+        self.assertEqual(answer[12:len(asked)], asked[12:])
+        self.assertEqual(answer[len(asked):len(asked) + 2], b"\xc0\x0c")
+        self.assertEqual(struct.unpack(">HHI", answer[len(asked) + 2:len(asked) + 10]), (1, 1, 60))
+        self.assertEqual(answer[-6:], b"\x00\x04\xc0\xa8\x04\x01")
+
+    def test_dns_without_recursion_asked(self):
+        answer = self.dns(query(flags=0))
+        self.assertEqual(struct.unpack(">H", answer[2:4])[0], 0x8480)
+
+    def test_dns_aaaa(self):
+        asked = query(kind=28)
+        answer = self.dns(asked)
+        self.assertEqual(len(answer), len(asked))
+        self.assertEqual(struct.unpack(">HHHH", answer[2:10]), (0x8580, 1, 0, 0))
+
+    def test_dns_bad(self):
+        self.assertIsNone(self.dns(query()[:11]))
+        pointer = query()[:12] + b"\xc0\x0c" + struct.pack(">HH", 1, 1)
+        self.assertIsNone(self.dns(pointer))
+        self.assertIsNone(self.dns(query(questions=2)))
+        self.assertIsNone(self.dns(query(questions=0)))
+        long_label = query()[:12] + b"\x3fabc"
+        self.assertIsNone(self.dns(long_label))
+        self.assertIsNone(self.dns(query()[:-1]))
+        self.assertIsNone(self.dns(query(flags=0x8100)))  # a response
+        self.assertIsNone(self.dns(query(flags=0x2800)))  # not a plain query
+
+    def test_dns_fuzz(self):
+        given = int(self.run_it("fuzz", "7", "2000"))
+        self.assertGreater(given, 0)
+
+    def qr(self, ssid, password):
+        out = self.run_it("qr", ssid, password).rstrip("\n")
+        return None if out == "none" else out
+
+    def test_qr_escape(self):
+        self.assertEqual(self.qr("My;Net", r'a;b:c"d\1'), r'WIFI:T:WPA;S:My\;Net;P:a\;b\:c\"d\\1;;')
+
+    def test_qr_plain_and_small(self):
+        self.assertEqual(self.qr("Net", "secret12"), "WIFI:T:WPA;S:Net;P:secret12;;")
+        self.assertEqual(self.run_it("qr-small", "64").strip(), "WIFI:T:WPA;S:a;P:b;;")
+        self.assertEqual(self.run_it("qr-small", "20").strip(), "none")
+        self.assertEqual(self.run_it("qr-small", "0").strip(), "none")
+
+    def test_networks_tidy(self):
+        out = self.run_it("tidy", "A:-70", ":-10", "B:-50", "A:-40").split()
+        self.assertEqual(out, ["A:-40:closed", "B:-50:closed"])
+
+    def test_networks_tidy_keeps_open_of_the_strongest(self):
+        out = self.run_it("tidy", "A:-70:open", "A:-40").split()
+        self.assertEqual(out, ["A:-40:closed"])
+
+    def test_network_send_escapes(self):
+        text = self.run_it("send", "a&b", "-", '<x&"y>:-40:open', "plain:-60")
+        self.assertIn("&lt;x&amp;&quot;y&gt;", text)
+        page = Page(text)
+        field = next(i for i in page.inputs if i.get("name") == "wifi_ssid")
+        self.assertEqual(field["value"], "a&b")
+        self.assertEqual(field["list"], "board-setup-networks")
+        self.assertEqual([i["type"] for i in page.inputs if i.get("name") == "wifi_password"], ["password"])
+        values = [o["value"] for o in page.options]
+        self.assertEqual(values, ['<x&"y>', "plain"])
+        self.assertIn("open", page.options[0]["label"])
+        self.assertNotIn("open", page.options[1].get("label", ""))
+        self.assertEqual(page.paragraphs, [])
+
+    def test_network_send_problem(self):
+        page = Page(self.run_it("send", "-", "Could not <join>", "A:-40"))
+        self.assertEqual(page.paragraphs, ["Could not <join>"])
+
+
+if __name__ == "__main__":
+    unittest.main()
