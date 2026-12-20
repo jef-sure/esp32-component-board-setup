@@ -247,6 +247,15 @@ class PortalTest(unittest.TestCase):
         self.assertEqual(page.links, ["/"])
         self.assertNotIn("No networks found.", page.text)
 
+    def test_network_send_current_while_the_first_scan_runs(self):
+        # nothing has been looked for yet: the row of the network kept is checked, with nothing in place of the signal
+        page = Page(self.run_it("send-scanning", "Home", "-"))
+        self.assertEqual([(r["value"], "checked" in r) for r in page.radios()], [("Home", True)])
+        self.assertEqual((page.rows[0]["ssid"], page.rows[0]["missing"], page.rows[0]["signal"], page.rows[0]["lock"]),
+                         ("Home", "", None, ""))
+        self.assertNotIn("not found", page.text)
+        self.assertEqual(page.field()["value"], "")
+
     def test_network_send_shows_the_password(self):
         page = Page(self.run_it("send", "-", "-", "A:-40"))
         # a checkbox right after the password, without a name, so the form never sends it

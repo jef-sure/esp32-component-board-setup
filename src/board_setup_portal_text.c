@@ -177,13 +177,16 @@ static bool send_choice(const board_setup_network_t *network, bool checked, boar
                                                             : "<span class=\"lock\" role=\"img\" aria-label=\"secured\">\xF0\x9F\x94\x92</span></label>");
 }
 
-/* The network chosen that the scan has not found: its name, checked, and "not found" in place of the signal. */
-static bool send_missing(const char *ssid, board_setup_write_t write, void *ctx)
+/*
+ * The network chosen that the scan has not found: its name, checked, and "not found" in place of the signal; nothing
+ * there while the first scan still runs, as nothing has been looked for yet.
+ */
+static bool send_missing(const char *ssid, bool scanning, board_setup_write_t write, void *ctx)
 {
     return board_setup_write_text(write, ctx, "<label class=\"net\"><input type=\"radio\" name=\"wifi_ssid\" value=\"") &&
            board_setup_write_escaped(write, ctx, ssid) && board_setup_write_text(write, ctx, "\" checked><span class=\"ssid\">") &&
            board_setup_write_escaped(write, ctx, ssid) &&
-           board_setup_write_text(write, ctx, "</span><span class=\"missing\">not found</span></label>");
+           board_setup_write_text(write, ctx, scanning ? "</span></label>" : "</span><span class=\"missing\">not found</span></label>");
 }
 
 bool board_setup_network_send(void *view_, board_setup_write_t write, void *ctx)
@@ -204,7 +207,7 @@ bool board_setup_network_send(void *view_, board_setup_write_t write, void *ctx)
         return false;
     /* the network chosen is checked where it is: in the list, or in a row of its own when the scan has not found it */
     for (size_t i = 0; i < view->count && view->current && !listed; ++i) listed = strcmp(view->current, view->list[i].ssid) == 0;
-    if (view->current && *view->current && !listed && !send_missing(view->current, write, ctx)) return false;
+    if (view->current && *view->current && !listed && !send_missing(view->current, view->scanning, write, ctx)) return false;
     bool checked_one = false;
     for (size_t i = 0; i < view->count; ++i) {
         const bool checked = !checked_one && view->current && strcmp(view->current, view->list[i].ssid) == 0;
