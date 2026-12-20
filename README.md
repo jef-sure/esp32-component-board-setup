@@ -67,20 +67,34 @@ The access point `CLOCK-A1B2C3` uses WPA2 with `pop` as its password. The displa
 its name, and `pop` is typed as the password.
 
 Then the phone opens the page by itself: the device answers every DNS question with its own address, and the addresses
-by which Android, Apple and Windows check the internet are redirected to the page. If it does not open, the page is at
-`http://192.168.4.1/`.
+by which Android, Apple and Windows check the internet are redirected to the page. The access point has the address
+`4.3.2.1` (netmask 255.255.255.0, the phones get 4.3.2.x), not 192.168.4.1 of ESP-IDF: Android takes the answer to its
+check only when the name it checks resolves to a public address; with a private one it shows "No internet connection"
+and does not offer to sign in to the network. When the page does not open, the display helps: once a phone is on the
+access point, the QR code of the network is replaced by the QR code of the page, titled "Open the page", with
+`http://4.3.2.1/` under it. When the last phone leaves, the code of the network comes back.
 
 The page starts with the section Wi-Fi, and below it is the form of the program, when it has one. The section and the
 messages of the portal are in English.
 
-- The networks found around the device are a list of radio buttons, the strongest first, an open one marked "(open)";
-  the network the device has is chosen already. A name that is not valid UTF-8 is not listed, because a browser would
-  change its bytes.
+- The link "Look for networks again" stands at the top right of the section and opens the page anew. Opening the page
+  starts a scan, at most once in 10 seconds, and the list shows the last scan finished.
+- The networks found around the device are rows of radio buttons, the strongest first, each the full width of the page:
+  the name, the signal as bars (4 at -55 dBm and stronger, 3 down to -65 dBm, 2 down to -75 dBm, 1 below; the value in
+  dBm is the hint of the bars) and a lock, or "open" for a network without a password. The network the device has is
+  chosen already. A name that is not valid UTF-8 is not listed, because a browser would change its bytes. With none
+  found the section says "No networks found.".
 - The field "Other network" below the list takes a network that is not in it, such as a hidden one, up to 32 bytes. A
   name typed there is taken instead of the one chosen in the list.
 - Then the password, up to 64 characters.
-- The link "Look for networks again" opens the page anew. Opening the page starts a scan, at most once in 10 seconds,
-  and the list shows the last scan finished.
+
+The section is a `<fieldset class="board-setup-wifi">` with a small style of its own: rows 44 px high, the fields the
+full width, the font of the page. Every rule of the style begins with `.board-setup-wifi`, so it changes nothing else on
+the page, and the program's CSS can change the section through the same class. The style comes later than one in the
+head, so a rule of the program needs a more specific selector to win, such as `form .board-setup-wifi .net`. The page of
+the program should have `<meta name="viewport" content="width=device-width, initial-scale=1">` in its head, or a phone
+shows it as a shrunk desktop page. A program without a form gets a page of the component itself, with the system font in
+a column of 28rem and a button "Connect" the full width.
 
 When the form is sent:
 

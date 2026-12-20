@@ -4,13 +4,16 @@
 
 - The setup on an access point of the device, chosen at build time instead of BLE: `CONFIG_BOARD_SETUP_BY_AP`, the
   default on chips without BLE. The access point `<name>-XXYYZZ` uses WPA2 with `pop` as its password, which must then
-  be 8 to 63 bytes long; its QR code is read by the phone's camera. The device answers every DNS question with its own
-  address and redirects the internet checks of Android, Apple and Windows, so the page opens by itself. On it are the
-  networks around as radio buttons, a field for one not in the list, such as a hidden one, and the password, above the
-  form of the program. A network is tried with the access point up and kept only when it connects; the network the
-  device has, with the password left empty, is not tried, and the form is saved. On the first setup a form with no
-  network chosen is not saved: the page asks to choose one. With the access point the firmware has no Bluetooth and no
-  network_provisioning.
+  be 8 to 63 bytes long; its QR code is read by the phone's camera. The access point has the public address 4.3.2.1,
+  because Android takes the answer to its internet check only from a public address. The device answers every DNS
+  question with that address and redirects the internet checks of Android, Apple and Windows, so the page opens by
+  itself; once a phone has joined, the display shows the QR code of the page `http://4.3.2.1/` instead. On the page
+  are the networks around as rows with the signal in bars and a lock, a field for one not in the list, such as a
+  hidden one, and the password, above the form of the program; the section is a fieldset of the class
+  `board-setup-wifi` with a style of its own, made for a phone. A network is tried with the access point up and kept
+  only when it connects; the network the device has, with the password left empty, is not tried, and the form is
+  saved. On the first setup a form with no network chosen is not saved: the page asks to choose one. With the access
+  point the firmware has no Bluetooth and no network_provisioning.
 - A program of 0.0.2 moved to the access point needs a `pop` of 8 to 63 bytes, or `board_setup_start()` returns false,
   and `CONFIG_LWIP_MAX_SOCKETS` of 16 or more, or the build stops: the portal's sockets add up to 11, one more than
   ESP-IDF gives.
