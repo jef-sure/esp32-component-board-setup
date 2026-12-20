@@ -83,8 +83,11 @@ enum {
     DNS_PORT      = 53,
     DNS_SIZE      = 512, /* a message over UDP */
     DNS_STACK     = 3072,
-    /* wifi_ssid and wifi_password, each byte as %XX, which the form of the program does not count */
-    NETWORK_BODY = sizeof("&wifi_ssid=&wifi_password=") + 3 * (SSID_MOST + PASSWORD_MOST),
+    /*
+     * wifi_ssid twice, the choice in the list and the field for another network, and wifi_password, each byte as %XX,
+     * which the form of the program does not count
+     */
+    NETWORK_BODY = sizeof("&wifi_ssid=&wifi_ssid=&wifi_password=") + 2 * 3 * SSID_MOST + 3 * PASSWORD_MOST,
 };
 
 typedef enum {
@@ -234,7 +237,9 @@ static void take_scan(const wifi_event_sta_scan_done_t *event)
     take();
     scan_heard = true;
     for (size_t i = 0; i < count; ++i) {
-        snprintf(networks[i].ssid, sizeof(networks[i].ssid), "%s", (const char *)records[i].ssid);
+        /* copied, not printed: the stack of the task of events is small */
+        memcpy(networks[i].ssid, records[i].ssid, SSID_MOST);
+        networks[i].ssid[SSID_MOST] = 0;
         networks[i].rssi = records[i].rssi;
         networks[i].open = records[i].authmode == WIFI_AUTH_OPEN;
     }
@@ -445,6 +450,8 @@ static esp_err_t send_page(httpd_req_t *req)
         .count   = network_count,
         .current = shown->current[0] ? shown->current : NULL,
         .problem = trial == TRIAL_FAILED || trial == TRIAL_NONE ? problem : NULL,
+        /* the first scan outlasts the wait of the first page on a chip that also looks at 5 GHz */
+        .scanning = scanning && !scan_heard,
     };
     give();
     const bool from_held = holds;
@@ -719,17 +726,12 @@ static void dns_stop(void)
     free(self);
 }
 
-/* What the portal has started, to stop it, and the address and the DHCP server of an access point that was there before it. */
+/* What the portal has started, to stop it. */
 typedef struct {
-    esp_netif_t         *ap;
-    bool                 ap_made, handlers, mode_set, wifi_started;
-    wifi_mode_t          mode;
-    httpd_handle_t       server;
-    bool                 dhcp_set, dhcp_stopped, lease_got;
-    dhcps_offer_t        dns_offered;
-    dhcps_lease_t        lease_before;
-    esp_netif_dns_info_t dns_before;
-    esp_netif_ip_info_t  ip_before;
+    esp_netif_t   *ap;
+    bool           ap_made, handlers, mode_set, wifi_started;
+    wifi_mode_t    mode;
+    httpd_handle_t server;
 } up_t;
 static up_t up;
 
@@ -739,26 +741,6 @@ static bool dhcp_options(esp_netif_t *ap)
     const esp_netif_ip_info_t info  = {.ip.addr = AP_ADDRESS, .netmask.addr = AP_NETMASK, .gw.addr = AP_ADDRESS};
     dhcps_offer_t             offer = OFFER_DNS;
     esp_netif_dns_info_t      dns   = {.ip.type = ESP_IPADDR_TYPE_V4, .ip.u_addr.ip4 = info.ip};
-    if (!up.ap_made) {
-        /*
-         * the program's access point gets its address and options back; ESP-IDF tells whether the DNS is offered unless
-         * its DHCP server is stopped. One that is not stopped, waiting to start (INIT) too, is started again after.
-         */
-        if (board_setup_failed("esp_netif_get_ip_info", esp_netif_get_ip_info(ap, &up.ip_before))) return false;
-        esp_netif_dhcp_status_t status  = ESP_NETIF_DHCP_INIT;
-        uint8_t                 offered = 0;
-        up.dhcp_stopped = esp_netif_dhcps_get_status(ap, &status) == ESP_OK && status == ESP_NETIF_DHCP_STOPPED;
-        if (!up.dhcp_stopped) esp_netif_dhcps_option(ap, ESP_NETIF_OP_GET, ESP_NETIF_DOMAIN_NAME_SERVER, &offered, sizeof(offered));
-        /*
-         * The range of leases: the DHCP server drops one outside 4.3.2.x when it starts there. It is asked for in any
-         * state; ESP-IDF answers unless the server is stopped, so a range set on a stopped server is not kept.
-         */
-        up.lease_got = esp_netif_dhcps_option(ap, ESP_NETIF_OP_GET, ESP_NETIF_REQUESTED_IP_ADDRESS, &up.lease_before,
-                                              sizeof(up.lease_before)) == ESP_OK;
-        up.dns_offered = offered ? OFFER_DNS : 0;
-        if (esp_netif_get_dns_info(ap, ESP_NETIF_DNS_MAIN, &up.dns_before) != ESP_OK) memset(&up.dns_before, 0, sizeof(up.dns_before));
-        up.dhcp_set = true;
-    }
     /* the address is changed only with the DHCP server stopped */
     esp_netif_dhcps_stop(ap);
     if (board_setup_failed("esp_netif_set_ip_info", esp_netif_set_ip_info(ap, &info))) return false;
@@ -766,24 +748,6 @@ static bool dhcp_options(esp_netif_t *ap)
     board_setup_failed("esp_netif_set_dns_info", esp_netif_set_dns_info(ap, ESP_NETIF_DNS_MAIN, &dns));
     board_setup_failed("esp_netif_dhcps_start", esp_netif_dhcps_start(ap));
     return true;
-}
-
-/* The address and the DHCP options of the program's access point as they were. */
-static void dhcp_restore(esp_netif_t *ap)
-{
-    esp_netif_dhcps_stop(ap);
-    board_setup_failed("esp_netif_set_ip_info", esp_netif_set_ip_info(ap, &up.ip_before));
-    /* after the address, which the range is checked against */
-    if (up.lease_got)
-        board_setup_failed("esp_netif_dhcps_option",
-                           esp_netif_dhcps_option(ap, ESP_NETIF_OP_SET, ESP_NETIF_REQUESTED_IP_ADDRESS, &up.lease_before, sizeof(up.lease_before)));
-    board_setup_failed("esp_netif_dhcps_option",
-                       esp_netif_dhcps_option(ap, ESP_NETIF_OP_SET, ESP_NETIF_DOMAIN_NAME_SERVER, &up.dns_offered, sizeof(up.dns_offered)));
-    /* the address offered when the DNS is offered; none was set when it is 0 */
-    if (up.dns_before.ip.type == ESP_IPADDR_TYPE_V4 && up.dns_before.ip.u_addr.ip4.addr)
-        board_setup_failed("esp_netif_set_dns_info", esp_netif_set_dns_info(ap, ESP_NETIF_DNS_MAIN, &up.dns_before));
-    /* on an interface that is down the server is left waiting to start, as ESP-IDF leaves it */
-    if (!up.dhcp_stopped) board_setup_failed("esp_netif_dhcps_start", esp_netif_dhcps_start(ap));
 }
 
 static void stop(void)
@@ -801,7 +765,6 @@ static void stop(void)
     /* a network tried and not kept leaves the station as it was, the trial ended first; flash has kept it all along */
     if (tried_any && !kept_new) board_setup_failed("esp_wifi_set_config", set_station(&kept));
     board_setup_failed("esp_wifi_set_storage", esp_wifi_set_storage(WIFI_STORAGE_FLASH));
-    if (up.dhcp_set) dhcp_restore(up.ap);
     if (up.wifi_started) board_setup_failed("esp_wifi_stop", esp_wifi_stop());
     if (up.mode_set) board_setup_failed("esp_wifi_set_mode", esp_wifi_set_mode(up.mode));
     if (up.ap_made) esp_netif_destroy_default_wifi(up.ap);
@@ -928,7 +891,7 @@ bool board_setup_portal(const board_setup_t *setup, const char *name, board_setu
     scanned_at    = 0;
     asked         = (board_setup_asked_t){0};
     up            = (up_t){0};
-    /* a phone may be on the program's access point already */
+    /* the list of phones is read at the first look */
     stations_changed = true;
     if (board_setup_failed("esp_wifi_get_config", esp_wifi_get_config(WIFI_IF_STA, &kept))) memset(&kept, 0, sizeof(kept));
     snprintf(kept_ssid, sizeof(kept_ssid), "%.*s", SSID_MOST, (const char *)kept.sta.ssid);

@@ -46,7 +46,7 @@ class Page(HTMLParser):
         elif tag == "style":
             self._style = ""
         elif tag == "label" and attrs.get("class") == "net":
-            self._row = {"ssid": "", "lit": 0, "bars": 0, "signal": None, "lock": "", "lock_label": None}
+            self._row = {"ssid": "", "lit": 0, "bars": 0, "signal": None, "lock": "", "lock_label": None, "missing": ""}
         elif tag == "span" and self._row is not None:
             self._span = attrs.get("class")
             if self._span == "bars":
@@ -64,7 +64,7 @@ class Page(HTMLParser):
             self._p += data
         if self._style is not None:
             self._style += data
-        if self._row is not None and self._span in ("ssid", "lock"):
+        if self._row is not None and self._span in ("ssid", "lock", "missing"):
             self._row[self._span] += data
 
     def handle_endtag(self, tag):
@@ -191,12 +191,16 @@ class PortalTest(unittest.TestCase):
         text = self.run_it("send", "a&b", "-", '<x&"y>:-40:open', "plain:-60")
         self.assertIn("&lt;x&amp;&quot;y&gt;", text)
         self.assertNotIn("<x&", text)
+        self.assertNotIn("a&b", text)
         page = Page(text)
-        self.assertEqual([(r["name"], r["value"]) for r in page.radios()], [("wifi_ssid", '<x&"y>'), ("wifi_ssid", "plain")])
-        self.assertEqual([r for r in page.radios() if "checked" in r], [])
-        self.assertEqual([(r["ssid"], r["radio"]["value"]) for r in page.rows], [('<x&"y>', '<x&"y>'), ("plain", "plain")])
+        self.assertIn("a&amp;b", text)
+        # the network the device has, not found by the scan, is a row of its own above the list
+        self.assertEqual([(r["name"], r["value"]) for r in page.radios()],
+                         [("wifi_ssid", "a&b"), ("wifi_ssid", '<x&"y>'), ("wifi_ssid", "plain")])
+        self.assertEqual([r["value"] for r in page.radios() if "checked" in r], ["a&b"])
+        self.assertEqual([(r["ssid"], r["radio"]["value"]) for r in page.rows], [("a&b", "a&b"), ('<x&"y>', '<x&"y>'), ("plain", "plain")])
         field = page.field()
-        self.assertEqual(field["value"], "a&b")
+        self.assertEqual(field["value"], "")
         self.assertEqual(field["maxlength"], "32")
         self.assertEqual((field["autocapitalize"], field["autocorrect"], field["spellcheck"]), ("none", "off", "false"))
         password = page.password()
@@ -217,6 +221,31 @@ class PortalTest(unittest.TestCase):
         names = [i.get("name") for i in page.inputs if "name" in i]
         self.assertEqual(names, ["wifi_ssid", "wifi_ssid", "wifi_ssid", "wifi_password"])
         self.assertNotIn("type", page.inputs[2])
+
+    def test_network_send_current_not_listed(self):
+        # a row checked with the name and "not found" in place of the signal, no lock; the field for another one stays empty,
+        # so a network chosen in the list is not overridden by it
+        page = Page(self.run_it("send", "Home", "-", "A:-40:open", "B:-60"))
+        self.assertEqual([(r["value"], "checked" in r) for r in page.radios()], [("Home", True), ("A", False), ("B", False)])
+        home = page.rows[0]
+        self.assertEqual((home["ssid"], home["missing"], home["signal"], home["bars"], home["lock"], home["lock_label"]),
+                         ("Home", "not found", None, 0, "", None))
+        self.assertEqual([r["missing"] for r in page.rows[1:]], ["", ""])
+        self.assertEqual(page.field()["value"], "")
+        names = [i.get("name") for i in page.inputs if "name" in i]
+        self.assertEqual(names, ["wifi_ssid", "wifi_ssid", "wifi_ssid", "wifi_ssid", "wifi_password"])
+
+    def test_network_send_current_not_listed_without_networks(self):
+        page = Page(self.run_it("send", "Home", "-"))
+        self.assertEqual([(r["value"], "checked" in r) for r in page.radios()], [("Home", True)])
+        self.assertEqual(page.field()["value"], "")
+        self.assertEqual(page.paragraphs, ["Look for networks again", "No networks found."])
+
+    def test_network_send_while_the_first_scan_runs(self):
+        page = Page(self.run_it("send-scanning", "-", "-"))
+        self.assertEqual(page.paragraphs, ["Look for networks again", "Looking for networks\u2026"])
+        self.assertEqual(page.links, ["/"])
+        self.assertNotIn("No networks found.", page.text)
 
     def test_network_send_shows_the_password(self):
         page = Page(self.run_it("send", "-", "-", "A:-40"))

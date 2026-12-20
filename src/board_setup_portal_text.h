@@ -32,8 +32,9 @@ size_t board_setup_networks_tidy(board_setup_network_t *list, size_t count);
 typedef struct {
     const board_setup_network_t *list;
     size_t                       count;
-    const char                  *current; /* the network chosen, checked in the list or else in the field; or NULL */
+    const char                  *current; /* the network chosen, checked in the list or else in a row of its own; or NULL */
     const char                  *problem; /* what went wrong the last time, or NULL */
+    bool                         scanning; /* the first scan still runs: an empty list is not yet "No networks found." */
 } board_setup_network_view_t;
 
 /* The bars of a signal of so many dBm, 1 to 4, as the network section shows them. */
@@ -45,6 +46,8 @@ int board_setup_network_bars(int rssi);
 /*
  * The section of the network of the page, for board_setup_network_send_t; the view is a board_setup_network_view_t. The
  * networks are a choice of wifi_ssid, then a field of it for one not in the list: of the two, the browser sends the field last.
+ * The network chosen that the scan has not found is a row of its own, checked, above the list, so the field stays empty
+ * and a network chosen in the list is not overridden by it.
  * The section is a fieldset of the class board-setup-wifi with a style of its own, each rule under that class; a problem
  * stands first in it, in a paragraph of the class problem with the role alert.
  */

@@ -7,7 +7,8 @@
 
 #include "board_setup_priv.h"
 
-enum { CHUNK = 1024, STACK = 6144 };
+/* TIMEOUTS: the waits of the server for the body, one after another, after which the request is given up */
+enum { CHUNK = 1024, STACK = 6144, TIMEOUTS = 3 };
 
 httpd_handle_t board_setup_http_start(const httpd_uri_t *uris, size_t count)
 {
@@ -111,13 +112,19 @@ static char *receive(httpd_req_t *req, size_t most)
         httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "Out of memory");
         return NULL;
     }
-    for (size_t got = 0; got < req->content_len;) {
+    /*
+     * A phone may leave the access point in the middle of a request, as it follows the station to the channel of the
+     * router: the rest of the body would never come, and waiting for it without an end would hold the task of the server.
+     */
+    for (size_t got = 0, timeouts = 0; got < req->content_len;) {
         const int received = httpd_req_recv(req, body + got, req->content_len - got);
-        if (received == HTTPD_SOCK_ERR_TIMEOUT) continue;
+        if (received == HTTPD_SOCK_ERR_TIMEOUT && ++timeouts < TIMEOUTS) continue;
         if (received <= 0) {
+            /* the answer is ESP_FAIL, and the server closes the connection */
             free(body);
             return NULL;
         }
+        timeouts = 0;
         got += (size_t)received;
     }
     body[req->content_len] = 0;

@@ -7,6 +7,7 @@
  *   qr-small SIZE           the QR text of "a" and "b" in a buffer of SIZE; prints the result or "none"
  *   tidy NAME:RSSI[:open]...  the list made tidy, as NAME:RSSI:open|closed lines
  *   send CURRENT PROBLEM NAME:RSSI[:open]...  the network section ("-" for no current or problem)
+ *   send-scanning CURRENT PROBLEM NAME:RSSI[:open]...  the same while the first scan still runs
  *   unchanged CURRENT SSID PASSWORD  whether the network sent is the one kept: "true" or "false" ("-" for NULL)
  *   choice CURRENT SSID PASSWORD     what the form does with the network: "try", "keep" or "none" ("-" for NULL)
  */
@@ -122,13 +123,14 @@ int main(int argc, char **argv)
         board_setup_network_t list[32];
         const size_t count = board_setup_networks_tidy(list, parse_networks(argc - 2, argv + 2, list));
         for (size_t i = 0; i < count; ++i) printf("%s:%d:%s\n", list[i].ssid, list[i].rssi, list[i].open ? "open" : "closed");
-    } else if (strcmp(argv[1], "send") == 0 && argc >= 4) {
+    } else if ((strcmp(argv[1], "send") == 0 || strcmp(argv[1], "send-scanning") == 0) && argc >= 4) {
         board_setup_network_t list[32];
         board_setup_network_view_t view = {
             .list    = list,
             .count   = parse_networks(argc - 4, argv + 4, list),
             .current = strcmp(argv[2], "-") ? argv[2] : NULL,
             .problem = strcmp(argv[3], "-") ? argv[3] : NULL,
+            .scanning = strcmp(argv[1], "send-scanning") == 0,
         };
         return board_setup_network_send(&view, to_stdout, NULL) ? 0 : 1;
     } else if (strcmp(argv[1], "unchanged") == 0 && argc == 5) {

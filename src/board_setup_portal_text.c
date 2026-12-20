@@ -140,6 +140,7 @@ static const char STYLE[] =
     ".board-setup-wifi .bars i:nth-child(4){height:100%}"
     ".board-setup-wifi .bars .on{background:#333}"
     ".board-setup-wifi .lock{flex:none;width:2.5em;text-align:right;color:#555}"
+    ".board-setup-wifi .missing{flex:none;color:#555}"
     ".board-setup-wifi .field{display:block;margin-top:12px}"
     ".board-setup-wifi .show{display:flex;align-items:center;gap:10px;min-height:44px}"
     ".board-setup-wifi .show input{flex:none;width:20px;height:20px;margin:0}"
@@ -176,6 +177,15 @@ static bool send_choice(const board_setup_network_t *network, bool checked, boar
                                                             : "<span class=\"lock\" role=\"img\" aria-label=\"secured\">\xF0\x9F\x94\x92</span></label>");
 }
 
+/* The network chosen that the scan has not found: its name, checked, and "not found" in place of the signal. */
+static bool send_missing(const char *ssid, board_setup_write_t write, void *ctx)
+{
+    return board_setup_write_text(write, ctx, "<label class=\"net\"><input type=\"radio\" name=\"wifi_ssid\" value=\"") &&
+           board_setup_write_escaped(write, ctx, ssid) && board_setup_write_text(write, ctx, "\" checked><span class=\"ssid\">") &&
+           board_setup_write_escaped(write, ctx, ssid) &&
+           board_setup_write_text(write, ctx, "</span><span class=\"missing\">not found</span></label>");
+}
+
 bool board_setup_network_send(void *view_, board_setup_write_t write, void *ctx)
 {
     const board_setup_network_view_t *view   = view_;
@@ -189,19 +199,23 @@ bool board_setup_network_send(void *view_, board_setup_write_t write, void *ctx)
         return false;
     if (!board_setup_write_text(write, ctx, "<p class=\"again\"><a href=\"/\">Look for networks again</a></p>"))
         return false;
-    if (!view->count && !board_setup_write_text(write, ctx, "<p>No networks found.</p>")) return false;
+    if (!view->count &&
+        !board_setup_write_text(write, ctx, view->scanning ? "<p>Looking for networks\xE2\x80\xA6</p>" : "<p>No networks found.</p>"))
+        return false;
+    /* the network chosen is checked where it is: in the list, or in a row of its own when the scan has not found it */
+    for (size_t i = 0; i < view->count && view->current && !listed; ++i) listed = strcmp(view->current, view->list[i].ssid) == 0;
+    if (view->current && *view->current && !listed && !send_missing(view->current, write, ctx)) return false;
+    bool checked_one = false;
     for (size_t i = 0; i < view->count; ++i) {
-        const bool checked = !listed && view->current && strcmp(view->current, view->list[i].ssid) == 0;
-        listed             = listed || checked;
+        const bool checked = !checked_one && view->current && strcmp(view->current, view->list[i].ssid) == 0;
+        checked_one        = checked_one || checked;
         if (!send_choice(&view->list[i], checked, write, ctx)) return false;
     }
     /* the field comes after the list: a name typed in is the last one sent, and is taken over the one chosen */
     if (!board_setup_write_text(write, ctx,
                                 "<label class=\"field\">Other network<input name=\"wifi_ssid\" maxlength=\"32\" autocapitalize=\"none\" "
-                                "autocorrect=\"off\" spellcheck=\"false\" value=\"") ||
-        (view->current && !listed && !board_setup_write_escaped(write, ctx, view->current)) ||
-        !board_setup_write_text(write, ctx,
-                                "\"></label><label class=\"field\">Password<input type=\"password\" name=\"wifi_password\" maxlength=\"64\" "
+                                "autocorrect=\"off\" spellcheck=\"false\" value=\"\"></label>"
+                                "<label class=\"field\">Password<input type=\"password\" name=\"wifi_password\" maxlength=\"64\" "
                                 "autocomplete=\"current-password\"></label>"
                                 /* no name: the form never sends it; it only lets the password typed be read */
                                 "<label class=\"show\"><input type=\"checkbox\" "
