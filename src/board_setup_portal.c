@@ -304,9 +304,9 @@ static bool keep_held(void)
 
 /*
  * The trial ends whatever the browser does: a network tried too long has no connection, and one connected is kept in
- * flash with the values sent with it, in the task that calls it.
+ * flash with the values sent with it, in the task that calls it, when it may keep.
  */
-static void settle_here(void)
+static void settle_here(bool may_keep)
 {
     hold();
     take();
@@ -318,7 +318,7 @@ static void settle_here(void)
     }
     give();
     if (expires) esp_wifi_disconnect();
-    if (now == TRIAL_CONNECTED && !kept_new) {
+    if (may_keep && now == TRIAL_CONNECTED && !kept_new) {
         if (board_setup_failed("esp_wifi_set_storage", esp_wifi_set_storage(WIFI_STORAGE_FLASH)) ||
             board_setup_failed("esp_wifi_set_config", esp_wifi_set_config(WIFI_IF_STA, &trying))) {
             esp_wifi_set_storage(WIFI_STORAGE_RAM);
@@ -340,7 +340,7 @@ static void settle_here(void)
 static void keep_work(void *arg)
 {
     (void)arg;
-    settle_here();
+    settle_here(true);
     keep_queued = false;
     xSemaphoreGive(kept_by_server);
 }
@@ -349,24 +349,31 @@ static void keep_work(void *arg)
  * settle_here() for the pages, which run in the task of the server, and for the waiting task. The values of a network
  * connected meet settings_saved() of the program, whose functions run in the task of the server with its stack, so the
  * waiting task hands that work to the server and waits for it; it does the work itself only when the server takes none.
+ * A network that connects between the look and the work is kept by the next call, never by the waiting task unasked.
  */
 static void settle(bool in_server)
 {
+    if (in_server) {
+        settle_here(true);
+        return;
+    }
     hold();
     take();
     const bool keeps = trial == TRIAL_CONNECTED && !kept_new;
     give();
     release();
-    if (in_server || !keeps) {
-        settle_here();
+    if (!keeps) {
+        settle_here(false);
         return;
     }
     if (keep_queued) return; /* the server has it to do */
     keep_queued = true;
+    /* a give left by an earlier work that came after its wait had ended would cut this wait short */
+    xSemaphoreTake(kept_by_server, 0);
     if (board_setup_failed("httpd_queue_work", httpd_queue_work(serving, keep_work, NULL))) {
         keep_queued = false;
         ESP_LOGW(TAG, "the server takes no work: the settings are kept in the waiting task");
-        settle_here();
+        settle_here(true);
         return;
     }
     if (xSemaphoreTake(kept_by_server, pdMS_TO_TICKS(KEEP_MS)) != pdTRUE) ESP_LOGW(TAG, "the server has not kept the settings yet");
@@ -879,8 +886,11 @@ bool board_setup_portal(const board_setup_t *setup, const char *name, board_setu
         shown = now;
         /* a network kept ends the portal, once the browser has shown it or has had the time to */
         if (kept_now && (TickType_t)(xTaskGetTickCount() - at) >= pdMS_TO_TICKS(KEPT_MS)) break;
-        /* a trial is let end, TRY_MS at most: a phone that follows the station to its channel may lose the page meanwhile */
-        if (!kept_now && now != TRIAL_CONNECTING && wait_ms && (TickType_t)(xTaskGetTickCount() - opened) >= pdMS_TO_TICKS(wait_ms)) {
+        /*
+         * a trial is let end, TRY_MS at most: a phone that follows the station to its channel may lose the page
+         * meanwhile; a network connected is let be kept first
+         */
+        if (!kept_now && now != TRIAL_CONNECTING && now != TRIAL_CONNECTED && !keep_queued && wait_ms && (TickType_t)(xTaskGetTickCount() - opened) >= pdMS_TO_TICKS(wait_ms)) {
             ESP_LOGI(TAG, "nobody has come to the portal");
             break;
         }
@@ -893,5 +903,6 @@ bool board_setup_portal(const board_setup_t *setup, const char *name, board_setu
         board_setup_form_erase(setup->form);
     }
     if (asked.clears_all || asked.clears_wifi) board_setup_forget();
+    /* as it stands after stop(): a network kept at the last moment restarts the device too */
     return done || kept_new;
 }
