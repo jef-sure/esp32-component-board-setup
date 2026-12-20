@@ -108,7 +108,15 @@ class PortalTest(unittest.TestCase):
         self.assertIsNone(self.dns(query(flags=0x8100)))  # a response
         self.assertIsNone(self.dns(query(flags=0x2800)))  # not a plain query
 
+    def test_dns_buffer_size(self):
+        for asked in (query(), query(kind=28)):
+            whole = self.dns(asked)
+            fits = self.run_it("dns-small", asked.hex(), str(len(whole))).strip()
+            self.assertEqual(fits, whole.hex())
+            self.assertEqual(self.run_it("dns-small", asked.hex(), str(len(whole) - 1)).strip(), "none")
+
     def test_dns_fuzz(self):
+        # every answer given is checked in the harness: the id, a response, one question, the length of its records
         given = int(self.run_it("fuzz", "7", "2000"))
         self.assertGreater(given, 0)
 

@@ -1,7 +1,8 @@
 /*
  * The texts of the portal, driven by test_portal.py over its arguments:
  *   dns HEX ADDRESS_HEX     the answer to the query, in hex; "none" when there is no answer
- *   fuzz SEED COUNT         answers to random buffers; prints how many were given
+ *   dns-small HEX SIZE      the answer in a buffer of exactly SIZE bytes, as dns prints it
+ *   fuzz SEED COUNT         answers to random buffers; prints how many were given, or "bad" for one not well formed
  *   qr SSID PASSWORD        the Wi-Fi QR text, or "none" when it does not fit
  *   qr-small SIZE           the QR text of "a" and "b" in a buffer of SIZE; prints the result or "none"
  *   tidy NAME:RSSI[:open]...  the list made tidy, as NAME:RSSI:open|closed lines
@@ -29,6 +30,24 @@ static size_t parse_hex(const char *text, uint8_t *out, size_t size)
         out[n++]     = (uint8_t)strtoul(pair, NULL, 16);
     }
     return n;
+}
+
+/* The end of the question, read here apart from the code under test; 0 when the query has none to read. */
+static size_t question_end(const uint8_t *query, size_t length)
+{
+    size_t at = 12;
+    while (at < length && query[at] && query[at] < 64) at += 1 + query[at];
+    return at < length && !query[at] && at + 5 <= length ? at + 5 : 0;
+}
+
+/* An answer as a client reads it: the id of the query, a response, one question and no more than one record. */
+static bool well_formed(const uint8_t *query, size_t length, const uint8_t *answer, size_t size)
+{
+    const size_t end = question_end(query, length);
+    if (!end || size < 12 || memcmp(answer, query, 2) != 0 || !(answer[2] & 0x80)) return false;
+    const unsigned count = (unsigned)answer[6] << 8 | answer[7];
+    if (answer[4] != 0 || answer[5] != 1 || count > 1) return false;
+    return size == end + (count ? 16 : 0);
 }
 
 static size_t parse_networks(int count, char **args, board_setup_network_t *list)
@@ -62,6 +81,16 @@ int main(int argc, char **argv)
         if (!n) return puts("none"), 0;
         for (size_t i = 0; i < n; ++i) printf("%02x", answer[i]);
         puts("");
+    } else if (strcmp(argv[1], "dns-small") == 0 && argc == 4) {
+        uint8_t      query[512];
+        const size_t length = parse_hex(argv[2], query, sizeof query), size = (size_t)atoi(argv[3]);
+        /* the buffer is as large as asked, so the sanitizer sees a byte written beyond it */
+        uint8_t     *answer = malloc(size ? size : 1);
+        const size_t n      = board_setup_dns_answer(query, length, 0x0104a8c0, answer, size);
+        if (!n) puts("none");
+        for (size_t i = 0; i < n; ++i) printf("%02x", answer[i]);
+        if (n) puts("");
+        free(answer);
     } else if (strcmp(argv[1], "fuzz") == 0 && argc == 4) {
         srand((unsigned)atoi(argv[2]));
         size_t given = 0;
@@ -78,7 +107,9 @@ int main(int argc, char **argv)
                 query[12 + 4 + 1 + (unsigned)(rand() & 1)] = (uint8_t)(rand() & 0x1f);
                 if (i & 2) query[12] = (uint8_t)rand();
             }
-            given += board_setup_dns_answer(query, length, 0x0104a8c0, answer, sizeof answer) != 0;
+            const size_t n = board_setup_dns_answer(query, length, 0x0104a8c0, answer, sizeof answer);
+            if (n && !well_formed(query, length, answer, n)) return puts("bad"), 1;
+            given += n != 0;
         }
         printf("%zu\n", given);
     } else if (strcmp(argv[1], "qr") == 0 && argc == 4) {
