@@ -6,6 +6,7 @@
  *   qr-small SIZE           the QR text of "a" and "b" in a buffer of SIZE; prints the result or "none"
  *   tidy NAME:RSSI[:open]...  the list made tidy, as NAME:RSSI:open|closed lines
  *   send CURRENT PROBLEM NAME:RSSI[:open]...  the network section ("-" for no current or problem)
+ *   unchanged CURRENT SSID PASSWORD  whether the network sent is the one kept: "true" or "false" ("-" for NULL)
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -98,6 +99,9 @@ int main(int argc, char **argv)
             .problem = strcmp(argv[3], "-") ? argv[3] : NULL,
         };
         return board_setup_network_send(&view, to_stdout, NULL) ? 0 : 1;
+    } else if (strcmp(argv[1], "unchanged") == 0 && argc == 5) {
+        const char *ssid = strcmp(argv[3], "-") ? argv[3] : NULL, *password = strcmp(argv[4], "-") ? argv[4] : NULL;
+        puts(board_setup_network_unchanged(argv[2], ssid, password) ? "true" : "false");
     } else {
         return 2;
     }

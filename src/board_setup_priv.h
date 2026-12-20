@@ -45,7 +45,8 @@ typedef enum {
  * section to choose the network on it; a browser that joins is sent to the page. Wi-Fi is initialized as a station, and
  * may be started; nothing else connects the station meanwhile. Returns true when the page has given its outcome: a new
  * network connected and kept, the form kept, or a command done, and the device is to restart; false when the portal does
- * not start, or nobody has opened the page in wait_ms (0: without a limit). All it has started is stopped before it returns.
+ * not start, or nobody has opened the page in wait_ms (0: without a limit), a network tried let end first. All it has started is stopped
+ * before it returns. The proof of possession has 8 to 63 characters: board_setup_start() has seen to it.
  */
 bool board_setup_portal(const board_setup_t *setup, const char *name, board_setup_portal_t why, uint32_t wait_ms);
 

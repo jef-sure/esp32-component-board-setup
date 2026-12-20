@@ -142,3 +142,9 @@ bool board_setup_network_send(void *view_, board_setup_write_t write, void *ctx)
     if (view->problem && (!write_text(write, ctx, "<p>") || !board_setup_write_escaped(write, ctx, view->problem) || !write_text(write, ctx, "</p>"))) return false;
     return write_text(write, ctx, "</fieldset>");
 }
+
+bool board_setup_network_unchanged(const char *current, const char *ssid, const char *password)
+{
+    if (!ssid || !*ssid) return true;
+    return (!password || !*password) && current && strcmp(ssid, current) == 0;
+}

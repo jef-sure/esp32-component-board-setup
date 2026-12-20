@@ -32,6 +32,8 @@ static const char *TAG = "board_setup";
 /* the page of settings waits for the network so long, and a setup that has another way out waits so long for the phone */
 #define NETWORK_MS 60000
 #define PHONE_MS   180000
+/* the portal of the settings waits so long after the page was last opened */
+#define PORTAL_MS (5 * 60 * 1000)
 #define LOOK_MS    100
 enum { HOST_NAME_SIZE = 33 }; /* a name in the network has at most 32 bytes */
 
@@ -132,6 +134,7 @@ void board_setup_forget(void)
     board_setup_failed("esp_wifi_set_config", esp_wifi_set_config(WIFI_IF_STA, &empty));
 }
 
+#if CONFIG_BOARD_SETUP_BLE
 /*
  * What the phone sends is kept at once, before it is tried, and a wrong password would leave the device with no network.
  * So the network it has is put aside before the setup, and taken back unless another one is accepted: after the setup,
@@ -146,6 +149,16 @@ static void take_back(bool wanted)
         board_setup_failed("esp_wifi_set_config", esp_wifi_set_config(WIFI_IF_STA, &config));
     }
 }
+#else
+/* The station is left to the portal, which tries the networks itself: nothing here connects it again. */
+static void station_leave(void)
+{
+    esp_event_handler_unregister(IP_EVENT, IP_EVENT_STA_GOT_IP, on_event);
+    esp_event_handler_unregister(WIFI_EVENT, ESP_EVENT_ANY_ID, on_event);
+    if (reconnect_timer) esp_timer_stop(reconnect_timer);
+    esp_wifi_disconnect();
+}
+#endif
 
 /* The name of the form, its letters, digits and hyphens between them; an empty one is the device's own. */
 static void choose_host_name(const board_setup_form_t *form, const char *name, char *out, size_t size)
@@ -171,7 +184,7 @@ static void choose_host_name(const board_setup_form_t *form, const char *name, c
 }
 
 /* A boot of its own, with the screen and the memory to itself; does not return. */
-static void settings_boot(const board_setup_t *setup, wifi_config_t *config, const char *host_name)
+static void settings_boot(const board_setup_t *setup, wifi_config_t *config, const char *name, const char *host_name)
 {
     board_setup_screen_draw(setup->screen, "Settings", NULL, "connecting…");
     bool reached = station_start(config, host_name, setup->ntp ? setup->ntp : NTP_SERVER);
@@ -182,25 +195,29 @@ static void settings_boot(const board_setup_t *setup, wifi_config_t *config, con
     if (reached) {
         board_setup_page(setup, host_name);
     } else {
+#if CONFIG_BOARD_SETUP_BLE
         /* no way to the page: the next boot offers another network, and keeps this one if none is given */
+        (void)name;
         ESP_LOGW(TAG, "no connection: the setup by the phone is next");
         board_setup_boot_ask(BOARD_SETUP_BOOT_PHONE);
+#else
+        /* no way to the page: the same page on the access point, with another network to choose */
+        ESP_LOGW(TAG, "no connection: the settings on the access point");
+        station_leave();
+        board_setup_portal(setup, name, BOARD_SETUP_PORTAL_SETTINGS, PORTAL_MS);
+#endif
     }
     esp_restart();
 }
 
+#if CONFIG_BOARD_SETUP_BLE
 /* The network by the phone; returns only when the setup has not started and nothing can be done for it. */
 static void phone_boot(const board_setup_t *setup, const wifi_config_t *config, const char *name)
 {
     const bool kept  = config->sta.ssid[0];
     const bool waits = !kept && !setup->without_network;
     if (kept && !board_setup_aside_put(&config->sta, sizeof(config->sta))) esp_restart();
-#if CONFIG_BOARD_SETUP_BLE
     const bool accepted = board_setup_phone(setup, name, waits ? 0 : PHONE_MS);
-#else
-    (void)name;
-    const bool accepted = false;
-#endif
     if (kept) take_back(!accepted);
     if (accepted) {
         ESP_LOGI(TAG, "the network is kept: restart");
@@ -208,6 +225,21 @@ static void phone_boot(const board_setup_t *setup, const wifi_config_t *config, 
     }
     if (accepted || !waits) esp_restart();
 }
+#else
+/*
+ * The network on the access point; returns only when the portal has not started and nothing can be done for it. The
+ * network kept stays unless another one connects: the portal keeps nothing in flash before that.
+ */
+static void portal_boot(const board_setup_t *setup, const wifi_config_t *config, const char *name)
+{
+    const bool waits = !config->sta.ssid[0] && !setup->without_network;
+    if (board_setup_portal(setup, name, BOARD_SETUP_PORTAL_NETWORK, waits ? 0 : PORTAL_MS)) {
+        ESP_LOGI(TAG, "the setup is done: restart");
+        esp_restart();
+    }
+    if (!waits) esp_restart();
+}
+#endif
 
 bool board_setup_start(const board_setup_t *setup)
 {
@@ -217,6 +249,14 @@ bool board_setup_start(const board_setup_t *setup)
         ESP_LOGE(TAG, "board_setup_start: a name and a proof of possession");
         return false;
     }
+#if !CONFIG_BOARD_SETUP_BLE
+    /* it is the password of the access point, which WPA2 takes as a passphrase */
+    const size_t pop_length = strlen(setup->pop);
+    if (pop_length < 8 || pop_length > 63) {
+        ESP_LOGE(TAG, "board_setup_start: the access point takes a proof of possession of 8 to 63 characters");
+        return false;
+    }
+#endif
     if (!board_setup_nvs()) return false;
     esp_read_mac(mac, ESP_MAC_BASE);
     const int length = snprintf(name, sizeof(name), "%s-%02X%02X%02X", setup->name, mac[3], mac[4], mac[5]);
@@ -226,17 +266,27 @@ bool board_setup_start(const board_setup_t *setup)
     }
     choose_host_name(setup->form, name, host_name, sizeof(host_name));
     /* taken before Wi-Fi: a boot asked for that fails is not tried again and again */
-    const board_setup_boot_t boot = board_setup_boot_take();
+    board_setup_boot_t boot = board_setup_boot_take();
+#if CONFIG_BOARD_SETUP_BLE
     if (!wifi_ready(host_name)) return false;
     take_back(true);
+#else
+    /* asked by a build with BLE before this one: there is no phone here */
+    if (boot == BOARD_SETUP_BOOT_PHONE) boot = BOARD_SETUP_BOOT_PROGRAM;
+    if (!wifi_ready(host_name)) return false;
+#endif
 
     wifi_config_t config;
     if (board_setup_failed("esp_wifi_get_config", esp_wifi_get_config(WIFI_IF_STA, &config))) return false;
     const bool kept = config.sta.ssid[0];
     if (kept && boot == BOARD_SETUP_BOOT_PROGRAM) return station_start(&config, host_name, setup->ntp ? setup->ntp : NTP_SERVER);
-    if (kept && boot == BOARD_SETUP_BOOT_SETTINGS && setup->form) settings_boot(setup, &config, host_name);
+    if (kept && boot == BOARD_SETUP_BOOT_SETTINGS && setup->form) settings_boot(setup, &config, name, host_name);
     if (boot == BOARD_SETUP_BOOT_PROGRAM && setup->without_network) return false;
+#if CONFIG_BOARD_SETUP_BLE
     phone_boot(setup, &config, name);
+#else
+    portal_boot(setup, &config, name);
+#endif
     return false;
 }
 

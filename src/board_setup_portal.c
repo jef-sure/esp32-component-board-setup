@@ -49,7 +49,6 @@ enum {
     AP_CLIENTS    = 4,
     AP_CHANNEL    = 1,
     PHRASE_LEAST  = 8, /* a password of WPA2 as text; 64 characters are the key in hex */
-    PHRASE_MOST   = 63,
     QR_SIZE       = 256,
     URL_SIZE      = 32,
     DNS_PORT      = 53,
@@ -371,9 +370,9 @@ static void try_held(const char *ssid, const char *password, const void *values)
 /* The network the form names, unless it is the one kept and no password is given: then the form is kept at once. */
 static bool try_network(httpd_req_t *req, const board_setup_commands_t *commands, const void *values, esp_err_t *err)
 {
-    const char *ssid     = commands->wifi_ssid ? commands->wifi_ssid : "";
+    if (board_setup_network_unchanged(kept_ssid, commands->wifi_ssid, commands->wifi_password)) return false;
+    const char *ssid     = commands->wifi_ssid;
     const char *password = commands->wifi_password ? commands->wifi_password : "";
-    if (!*ssid || (!*password && strcmp(ssid, kept_ssid) == 0)) return false;
     hold();
     /* a network kept already ends the portal: nothing more is tried */
     if (!kept_new) try_held(ssid, password, values);
@@ -459,7 +458,8 @@ static httpd_handle_t serve(void)
 
 /*
  * The DNS: every question of an address is answered with the device's. Each start has its own state, given to its task:
- * a task that has not stopped in time is left with it, and cleans up only its own.
+ * a task that has not stopped in time is left with it, and cleans up only its own. The state of such a task, about 1 KB,
+ * is not freed: nobody knows when the task is done with it, and it happens at most once a portal.
  */
 typedef struct {
     int               sock;
@@ -639,12 +639,7 @@ static const char *state_of(trial_t now, const char *name)
 
 bool board_setup_portal(const board_setup_t *setup, const char *name, board_setup_portal_t why, uint32_t wait_ms)
 {
-    char         qr[QR_SIZE];
-    const size_t pop_length = strlen(setup->pop);
-    if (pop_length < PHRASE_LEAST || pop_length > PHRASE_MOST) {
-        ESP_LOGE(TAG, "the proof of possession is the password of the access point: %d to %d characters", PHRASE_LEAST, PHRASE_MOST);
-        return false;
-    }
+    char qr[QR_SIZE];
     if (!board_setup_wifi_qr(qr, sizeof(qr), name, setup->pop)) {
         ESP_LOGE(TAG, "the name and the proof of possession are too long");
         return false;
@@ -692,7 +687,8 @@ bool board_setup_portal(const board_setup_t *setup, const char *name, board_setu
         shown = now;
         /* a network kept ends the portal, once the browser has shown it or has had the time to */
         if (kept && (TickType_t)(xTaskGetTickCount() - at) >= pdMS_TO_TICKS(KEPT_MS)) break;
-        if (!kept && wait_ms && (TickType_t)(xTaskGetTickCount() - opened) >= pdMS_TO_TICKS(wait_ms)) {
+        /* a trial is let end, TRY_MS at most: a phone that follows the station to its channel may lose the page meanwhile */
+        if (!kept && now != TRIAL_CONNECTING && wait_ms && (TickType_t)(xTaskGetTickCount() - opened) >= pdMS_TO_TICKS(wait_ms)) {
             ESP_LOGI(TAG, "nobody has come to the portal");
             break;
         }

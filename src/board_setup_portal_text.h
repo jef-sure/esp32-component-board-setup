@@ -38,3 +38,9 @@ typedef struct {
 
 /* The section of the network of the page, for board_setup_network_send_t; the view is a board_setup_network_view_t. */
 bool board_setup_network_send(void *view, board_setup_write_t write, void *ctx);
+
+/*
+ * Whether the network sent leaves the one kept as it is: no name given, or the name kept and no password, so the form is
+ * kept at once and nothing is tried. Another name with no password is tried as an open network.
+ */
+bool board_setup_network_unchanged(const char *current, const char *ssid, const char *password);

@@ -152,6 +152,16 @@ class PortalTest(unittest.TestCase):
         page = Page(self.run_it("send", "-", "Could not <join>", "A:-40"))
         self.assertEqual(page.paragraphs, ["Could not <join>"])
 
+    def unchanged(self, current, ssid, password):
+        return self.run_it("unchanged", current, ssid, password).strip()
+
+    def test_network_unchanged(self):
+        self.assertEqual(self.unchanged("Home", "Home", ""), "true")
+        self.assertEqual(self.unchanged("Home", "Home", "x"), "false")
+        self.assertEqual(self.unchanged("Home", "Cafe", ""), "false")
+        self.assertEqual(self.unchanged("Home", "", ""), "true")
+        self.assertEqual(self.unchanged("Home", "-", "-"), "true")
+
 
 if __name__ == "__main__":
     unittest.main()
