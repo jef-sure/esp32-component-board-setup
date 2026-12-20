@@ -70,15 +70,18 @@ Then the phone opens the page by itself: the device answers every DNS question w
 by which Android, Apple and Windows check the internet are redirected to the page. The access point has the address
 `4.3.2.1` (netmask 255.255.255.0, the phones get 4.3.2.x), not 192.168.4.1 of ESP-IDF: Android takes the answer to its
 check only when the name it checks resolves to a public address; with a private one it shows "No internet connection"
-and does not offer to sign in to the network. When the page does not open, the display helps: once a phone is on the
+and does not offer to sign in to the network. A program that runs an access point of its own gets its address and
+DHCP settings back when the portal ends. When the page does not open, the display helps: once a phone is on the
 access point, the QR code of the network is replaced by the QR code of the page, titled "Open the page", with
-`http://4.3.2.1/` under it. When the last phone leaves, the code of the network comes back.
+`http://4.3.2.1/` under it. When the last phone leaves, the code of the network comes back, but not while a network is
+tried: the phone may leave the access point for a while then and come back.
 
 The page starts with the section Wi-Fi, and below it is the form of the program, when it has one. The section and the
 messages of the portal are in English.
 
 - The link "Look for networks again" stands at the top right of the section and opens the page anew. Opening the page
-  starts a scan, at most once in 10 seconds, and the list shows the last scan finished.
+  starts a scan, at most once in 10 seconds, and the list shows the last scan finished. The first page waits up to 4
+  seconds for the first scan, so it does not come up empty while the networks are still being looked for.
 - The networks found around the device are rows of radio buttons, the strongest first, each the full width of the page:
   the name, the signal as bars (4 at -55 dBm and stronger, 3 down to -65 dBm, 2 down to -75 dBm, 1 below; the value in
   dBm is the hint of the bars) and a lock, or "open" for a network without a password. The network the device has is
@@ -88,13 +91,14 @@ messages of the portal are in English.
   name typed there is taken instead of the one chosen in the list.
 - Then the password, up to 64 characters.
 
-The section is a `<fieldset class="board-setup-wifi">` with a small style of its own: rows 44 px high, the fields the
-full width, the font of the page. Every rule of the style begins with `.board-setup-wifi`, so it changes nothing else on
-the page, and the program's CSS can change the section through the same class. The style comes later than one in the
-head, so a rule of the program needs a more specific selector to win, such as `form .board-setup-wifi .net`. The page of
-the program should have `<meta name="viewport" content="width=device-width, initial-scale=1">` in its head, or a phone
-shows it as a shrunk desktop page. A program without a form gets a page of the component itself, with the system font in
-a column of 28rem and a button "Connect" the full width.
+The section is a `<fieldset class="board-setup-wifi" id="board-setup-wifi">` with a small style of its own: rows 44 px
+high, the fields the full width, the font of the page. Every rule of the style begins with `.board-setup-wifi`, so it
+changes nothing else on the page, and the program's CSS can change the section through the same class. The style comes
+later than one in the head, so a rule of the program needs a more specific selector to win, such as `form
+.board-setup-wifi .net`. The page of the program should have `<meta name="viewport" content="width=device-width,
+initial-scale=1">` in its head, or a phone shows it as a shrunk desktop page. A program without a form gets a page of
+the component itself, with the system font in a column of 28rem and a button "Connect" the full width. The short pages
+of the component, "Connecting to the network…" and the outcomes, look the same.
 
 When the form is sent:
 
@@ -105,6 +109,9 @@ When the form is sent:
   device restarts. One that does not brings the page back with the reason (wrong password, no such network, no
   connection) and the values typed, and the network tried is chosen again: in the list, or in the field when it is not
   listed. The display says "no connection, try again".
+- The reason, like "Choose a network." below, stands first in the section Wi-Fi, in a box with a red bar at its left
+  (`<p class="problem" role="alert">`), and the page opens scrolled to the section (`/#board-setup-wifi`, the id of
+  the fieldset), so the reason is seen even below a long form.
 - A network with an empty password is tried as an open one.
 - The network the device already has, with the password left empty, is not tried: the form is saved at once. So the
   settings are changed without typing the password of the network again. A form with no network chosen keeps the

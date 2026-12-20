@@ -5,15 +5,15 @@
 - The setup on an access point of the device, chosen at build time instead of BLE: `CONFIG_BOARD_SETUP_BY_AP`, the
   default on chips without BLE. The access point `<name>-XXYYZZ` uses WPA2 with `pop` as its password, which must then
   be 8 to 63 bytes long; its QR code is read by the phone's camera. The access point has the public address 4.3.2.1,
-  because Android takes the answer to its internet check only from a public address. The device answers every DNS
-  question with that address and redirects the internet checks of Android, Apple and Windows, so the page opens by
-  itself; once a phone has joined, the display shows the QR code of the page `http://4.3.2.1/` instead. On the page
-  are the networks around as rows with the signal in bars and a lock, a field for one not in the list, such as a
-  hidden one, and the password, above the form of the program; the section is a fieldset of the class
+  because Android takes the answer to its internet check only when the name it checks resolves to a public address. The
+  device answers every DNS question with that address and redirects the internet checks of Android, Apple and Windows,
+  so the page opens by itself; once a phone has joined, the display shows the QR code of the page `http://4.3.2.1/`
+  instead. On the page are the networks around as rows with the signal in bars and a lock, a field for one not in the
+  list, such as a hidden one, and the password, above the form of the program; the section is a fieldset of the class
   `board-setup-wifi` with a style of its own, made for a phone. A network is tried with the access point up and kept
-  only when it connects; the network the device has, with the password left empty, is not tried, and the form is
-  saved. On the first setup a form with no network chosen is not saved: the page asks to choose one. With the access
-  point the firmware has no Bluetooth and no network_provisioning.
+  only when it connects; the network the device has, with the password left empty, is not tried, and the form is saved.
+  On the first setup a form with no network chosen is not saved: the page asks to choose one. With the access point the
+  firmware has no Bluetooth and no network_provisioning.
 - A program of 0.0.2 moved to the access point needs a `pop` of 8 to 63 bytes, or `board_setup_start()` returns false,
   and `CONFIG_LWIP_MAX_SOCKETS` of 16 or more, or the build stops: the portal's sockets add up to 11, one more than
   ESP-IDF gives.
@@ -25,6 +25,11 @@
   either way of the setup: a page with such a field, which built before, now stops the build.
 - The Tcl commands `board_setup` with `CONFIG_DGX_ENABLE_TCL`: `connected`, `has_time`, `settings`, and `get` and
   `put` of the form as a dictionary. `put` works as `settings_put()`.
+- Tried on a CYD (ESP32-2432S028, ESP32-D0WD-V3) with ESP-IDF 6.1 and a Samsung phone on Android 17: the phone opened
+  the page by itself on the access point 4.3.2.1, and the QR code of the page replaced the one of the network when it
+  joined; a wrong password gave "Connecting to the network…", then the page again; the right one connected, the network
+  was written to flash, and the device came back in it with the time from the network. The button BOOT restarted it into
+  the page of settings in the home network, opened by its QR code and by `http://<host_name>.local/`.
 - Built with ESP-IDF 6.1 for ESP32-S3 over BLE and on the access point, for ESP32, S2, C3 and C6 on the access point,
   for S3 with Tcl, and for the computer with Tcl, where the commands are tested with a form and without one
   (`test/tcl`); with 5.5.5 for ESP32, S3 and C3 over BLE and on the access point, and for S2 on the access point. The
