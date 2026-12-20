@@ -25,7 +25,7 @@ typedef struct board_setup {
      * access point it is the Wi-Fi password, 8 to 63 bytes of any kind */
     const char *pop;
     const char *ntp;  /* the time server, a string that stays; NULL: pool.ntp.org */
-    dgx_screen_t *screen; /* shows the setup, its display and touch started; NULL: no display */
+    dgx_screen_t *screen; /* shows the setup, its display started; no touch is used; NULL: no display */
     const board_setup_form_t *form; /* made by board_setup_form() from the page of settings, settings_form; NULL: no page */
     bool without_network; /* with no network kept the program runs without one, until board_setup_settings() */
 } board_setup_t;
@@ -34,9 +34,13 @@ typedef struct board_setup {
  * Starts Wi-Fi. With a network kept, connects in the background, keeps the connection, sets the system clock, and
  * returns true. With none, waits without a limit for the phone over BLE or for a browser on the access point, as the
  * build chooses, and restarts the device once it is connected; or, with without_network, returns false at once. false
- * too when the radio or the setup does not start, or on the access point when pop is not of 8 to 63 bytes: the log
- * names the reason, and the program goes on without a network. Called once, before the program takes much of the
- * memory. On the computer (the linux target) there is nothing to set up: true.
+ * too, the log naming the reason, and the program going on without a network: name or pop NULL; name over 22 bytes;
+ * NVS, the radio or the setup not starting; over BLE name and pop too long for the QR code (160 bytes with the rest of
+ * it) or with a quote or a backslash; on the access point pop not of 8 to 63 bytes. Sets up NVS, esp_netif, the default
+ * event loop (one the program has made is used), Wi-Fi as a station without power saving, mDNS and SNTP: the program
+ * sets none of them up again. Called once, early: the access point takes a task of 6 KB for the HTTP server, one of
+ * 3 KB for the DNS and 11 sockets until the restart. On the computer (the linux target) there is nothing to set up:
+ * true.
  */
 bool board_setup_start(const board_setup_t *setup);
 
