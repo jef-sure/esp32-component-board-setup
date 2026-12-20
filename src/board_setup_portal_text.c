@@ -140,7 +140,9 @@ static const char STYLE[] =
     ".board-setup-wifi .bars .on{background:#333}"
     ".board-setup-wifi .lock{flex:none;width:2.5em;text-align:right;color:#555}"
     ".board-setup-wifi .field{display:block;margin-top:12px}"
-    ".board-setup-wifi input:not([type=radio]),.board-setup-wifi select{display:block;width:100%;box-sizing:border-box;padding:8px;"
+    ".board-setup-wifi .show{display:flex;align-items:center;gap:10px;min-height:44px}"
+    ".board-setup-wifi .show input{flex:none;width:20px;height:20px;margin:0}"
+    ".board-setup-wifi input:not([type=radio]):not([type=checkbox]),.board-setup-wifi select{display:block;width:100%;box-sizing:border-box;padding:8px;"
     "margin-top:4px;font:inherit}"
     "</style>";
 
@@ -194,7 +196,10 @@ bool board_setup_network_send(void *view_, board_setup_write_t write, void *ctx)
         (view->current && !listed && !board_setup_write_escaped(write, ctx, view->current)) ||
         !board_setup_write_text(write, ctx,
                                 "\"></label><label class=\"field\">Password<input type=\"password\" name=\"wifi_password\" maxlength=\"64\" "
-                                "autocomplete=\"current-password\"></label>"))
+                                "autocomplete=\"current-password\"></label>"
+                                /* no name: the form never sends it; it only lets the password typed be read */
+                                "<label class=\"show\"><input type=\"checkbox\" "
+                                "onclick=\"this.form.wifi_password.type=this.checked?'text':'password'\">Show the password</label>"))
         return false;
     if (view->problem && (!board_setup_write_text(write, ctx, "<p>") || !board_setup_write_escaped(write, ctx, view->problem) ||
                           !board_setup_write_text(write, ctx, "</p>")))

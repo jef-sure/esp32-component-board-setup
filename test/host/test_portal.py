@@ -26,6 +26,7 @@ class Page(HTMLParser):
         super().__init__()
         self.inputs, self.links, self.paragraphs, self.rows, self.styles, self.fieldsets = [], [], [], [], [], []
         self._p = self._row = self._span = self._style = None
+        self.text = text
         self.feed(text)
 
     def handle_starttag(self, tag, pairs):
@@ -209,9 +210,19 @@ class PortalTest(unittest.TestCase):
         self.assertEqual([r["value"] for r in page.radios() if "checked" in r], ["plain"])
         self.assertEqual(page.field()["value"], "")
         # the radios come first, the field after them: the browser sends the field last
-        names = [i.get("name") for i in page.inputs]
+        names = [i.get("name") for i in page.inputs if "name" in i]
         self.assertEqual(names, ["wifi_ssid", "wifi_ssid", "wifi_ssid", "wifi_password"])
         self.assertNotIn("type", page.inputs[2])
+
+    def test_network_send_shows_the_password(self):
+        page = Page(self.run_it("send", "-", "-", "A:-40"))
+        # a checkbox right after the password, without a name, so the form never sends it
+        after = page.inputs[[i.get("name") for i in page.inputs].index("wifi_password") + 1]
+        self.assertEqual(after["type"], "checkbox")
+        self.assertNotIn("name", after)
+        self.assertIn("wifi_password", after["onclick"])
+        self.assertIn("'text'", after["onclick"])
+        self.assertIn("Show the password", page.text)
 
     def test_network_send_without_networks(self):
         page = Page(self.run_it("send", "-", "-"))
