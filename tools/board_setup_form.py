@@ -14,11 +14,13 @@ from pathlib import Path
 
 COMMANDS = ("cancel", "clear_wifi", "clear_all")
 # names the form of the page may not have: the commands, and the network section of the portal
-RESERVED = COMMANDS + ("wifi_ssid", "wifi_password")
+NETWORK = ("wifi_ssid", "wifi_password")
+RESERVED = COMMANDS + NETWORK
 TEXTS = ("text", "email", "url", "tel", "search")
 BUTTONS = ("submit", "button", "reset", "image", "hidden")
 RAW = ("script", "style", "pre", "textarea")  # what is inside stays as it is
 OPTIONS_SIZE = 64  # of a field whose options come from the program
+LABEL_MOST = 32  # the bytes of the label a browser sends for a submit input without a value
 KEY_MOST = 15  # of a key of NVS
 BODY_WARNS = 2048
 INT_MIN, INT_MAX = -(2**31), 2**31 - 1
@@ -50,6 +52,7 @@ class Page(HTMLParser):
         self.forms, self.in_form, self.saved = 0, False, False
         self.select = self.area = None
         self.ids = set()
+        self.sent = []  # (name, value) of the hidden inputs and the buttons with a name: not fields, but in the body
 
     def fail(self, text):
         raise PageError(f"{self.getpos()[0]}: {text}")
@@ -128,16 +131,31 @@ class Page(HTMLParser):
             self.texts.append(name)
         return [(' placeholder="', '"', ("TEXT_OF", None, None, name))]
 
+    def network_name(self, name):
+        """The network section of the portal sends these names: no element of the form may have them."""
+        if name in NETWORK:
+            self.fail(f'"{name}" is a reserved name: the network section of the page has it')
+
+    def named(self, name, value):
+        """A hidden input or a button with a name: its value is sent besides the fields."""
+        if name:
+            self.sent.append((name, value))
+
     def input(self, pairs, attrs, closed):
         kind = (attrs.get("type") or "text").lower()
         ours = {"value", "data-bytes"}
         if "data-placeholder" in attrs:
             ours |= {"data-placeholder", "placeholder"}
+        self.network_name(attrs.get("name"))
         if attrs.get("name") in COMMANDS:
             if kind not in ("checkbox", "submit"):
                 self.fail(f'the command "{attrs["name"]}" is a button or a checkbox')
+            if kind == "submit":
+                self.named(attrs["name"], attrs.get("value", "x" * LABEL_MOST))
             return self.tag("input", pairs, (), (), closed)
         if kind in BUTTONS:
+            value = attrs.get("value")
+            self.named(attrs.get("name"), "x" * LABEL_MOST if value is None and kind in ("submit", "image") else value or "")
             return self.tag("input", pairs, (), (), closed)
         if kind in TEXTS or kind == "password":
             field = self.field(attrs, "PASSWORD" if kind == "password" else "TEXT")
@@ -203,6 +221,11 @@ class Page(HTMLParser):
         if self.in_form:
             if name == "input":
                 return self.input(pairs, attrs, closed)
+            if name == "button":
+                self.network_name(attrs.get("name"))
+                if attrs.get("name") in COMMANDS and (attrs.get("type") or "submit").lower() != "submit":
+                    self.fail(f'the command "{attrs["name"]}" is a button or a checkbox')
+                self.named(attrs.get("name"), attrs.get("value") or "")
             if name == "select":
                 if "multiple" in attrs:
                     self.fail("a select of many choices is not known")
@@ -311,6 +334,9 @@ def body_most(page):
     for f in page.fields:
         value = 2 * 3 * f.size if f.kind == "TEXT" else 12 if f.kind == "INT" else 3 * max(f.size, 8)
         total += len(f.name) + 2 + value
+    # the hidden inputs and the named buttons, whose values the page does not change
+    for name, value in page.sent:
+        total += len(name) + 2 + 3 * len(value.encode())
     return total
 
 

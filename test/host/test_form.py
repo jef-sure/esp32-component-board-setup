@@ -2,6 +2,7 @@
 """The form on the computer: python3 test_form.py. Needs a C compiler; gcc's sanitizers are on."""
 
 import random
+import re
 import subprocess
 import sys
 import tempfile
@@ -217,6 +218,38 @@ class FormTest(unittest.TestCase):
             self.run_it("post", body)
 
 
+def made(inside):
+    """The page with the field and what is inside its form, made C; the result of the tool, with the source as text."""
+    with tempfile.TemporaryDirectory() as out:
+        page = Path(out) / "page.html"
+        page.write_text(f'<html>\n<form method="post">\n{inside}\n</form></html>', encoding="utf-8")
+        result = generate(page, out, "page")
+        result.source = (Path(out) / "page.c").read_text() if result.returncode == 0 else ""
+        return result
+
+
+def body_most(inside):
+    return int(re.search(r"\.body_most = (\d+),", made(inside).source).group(1))
+
+
+class BodyMostTest(unittest.TestCase):
+    FIELD = '<input name="a" maxlength="3">'
+
+    def test_hidden_and_named_buttons_count(self):
+        bare = body_most(self.FIELD)
+        for inside, more in (('<input type="hidden" name="h" value="' + "x" * 100 + '">', 1 + 2 + 300),
+                             ('<input type="submit" name="go" value="Save">', 2 + 2 + 12),
+                             ('<button name="mode" value="fast">Go</button>', 4 + 2 + 12),
+                             ('<button name="b">Go</button>', 1 + 2),
+                             ('<button type="submit" name="cancel" value="1">x</button>', 6 + 2 + 3)):
+            with self.subTest(inside=inside):
+                self.assertEqual(body_most(self.FIELD + inside), bare + more)
+
+    def test_unnamed_buttons_do_not_count(self):
+        bare = body_most(self.FIELD)
+        self.assertEqual(body_most(self.FIELD + '<input type="submit" value="Save"><button>Go</button>'), bare)
+
+
 class PageErrorTest(unittest.TestCase):
     def refused(self, inside, form='<form method="post">'):
         with tempfile.TemporaryDirectory() as out:
@@ -256,6 +289,32 @@ class PageErrorTest(unittest.TestCase):
                 stderr = self.refused(f'<input name="{name}" maxlength="8">')
                 self.assertIn(":3:", stderr)
                 self.assertIn("reserved", stderr)
+
+    def test_reserved_names_on_any_element(self):
+        for inside in ('<input type="hidden" name="wifi_ssid" value="x">', '<input type="submit" name="wifi_password" value="x">',
+                       '<input type="button" name="wifi_ssid">', '<button name="wifi_ssid" value="x">x</button>',
+                       '<button type="button" name="wifi_password">x</button>',
+                       '<select name="wifi_ssid"><option value="x">x</option></select>',
+                       '<textarea name="wifi_password" maxlength="8"></textarea>'):
+            with self.subTest(inside=inside):
+                stderr = self.refused(inside)
+                self.assertIn(":3:", stderr)
+                self.assertIn("reserved", stderr)
+
+    def test_commands_on_any_element(self):
+        for inside in ('<input type="hidden" name="cancel" value="1">', '<input type="radio" name="clear_all" value="1">',
+                       '<button type="reset" name="clear_wifi">x</button>', '<select name="cancel"><option value="x">x</option></select>',
+                       '<textarea name="clear_all" maxlength="8"></textarea>'):
+            with self.subTest(inside=inside):
+                stderr = self.refused(inside)
+                self.assertIn(":3:", stderr)
+                self.assertIn("command", stderr)
+
+    def test_commands_allowed(self):
+        for inside in ('<input type="checkbox" name="clear_wifi">', '<input type="submit" name="cancel" value="Cancel">',
+                       '<button name="clear_all" value="1">x</button>', '<button type="submit" name="cancel">x</button>'):
+            with self.subTest(inside=inside):
+                self.assertEqual(made(f'<input name="a" maxlength="3">{inside}').returncode, 0)
 
     def test_line(self):
         self.assertIn(":4:", self.refused('<p>\n<input name="a">'))
