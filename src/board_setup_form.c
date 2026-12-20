@@ -237,7 +237,7 @@ const board_setup_field_t *board_setup_form_read(const board_setup_form_t *form,
 
 /* the page */
 
-static bool write_text(board_setup_write_t write, void *ctx, const char *text)
+bool board_setup_write_text(board_setup_write_t write, void *ctx, const char *text)
 {
     return !*text || write(ctx, text, strlen(text));
 }
@@ -251,7 +251,7 @@ bool board_setup_write_escaped(board_setup_write_t write, void *ctx, const char 
         text += plain;
         if (!*text) break;
         const char *entity = *text == '&' ? "&amp;" : *text == '<' ? "&lt;" : *text == '>' ? "&gt;" : *text == '"' ? "&quot;" : "&#39;";
-        if (!write_text(write, ctx, entity)) return false;
+        if (!board_setup_write_text(write, ctx, entity)) return false;
         ++text;
     }
     return true;
@@ -262,9 +262,9 @@ void board_setup_option(board_setup_options_t *to, const char *value, const char
     const bool chosen = strcmp(to->value, value) == 0;
     to->found         = to->found || chosen;
     if (!to->write || !to->sent) return;
-    to->sent = write_text(to->write, to->ctx, "<option value=\"") && board_setup_write_escaped(to->write, to->ctx, value) &&
-               write_text(to->write, to->ctx, chosen ? "\" selected>" : "\">") && board_setup_write_escaped(to->write, to->ctx, label) &&
-               write_text(to->write, to->ctx, "</option>");
+    to->sent = board_setup_write_text(to->write, to->ctx, "<option value=\"") && board_setup_write_escaped(to->write, to->ctx, value) &&
+               board_setup_write_text(to->write, to->ctx, chosen ? "\" selected>" : "\">") && board_setup_write_escaped(to->write, to->ctx, label) &&
+               board_setup_write_text(to->write, to->ctx, "</option>");
 }
 
 static bool insert(const board_setup_piece_t *piece, const void *values, board_setup_network_send_t network, void *network_ctx,
@@ -279,12 +279,12 @@ static bool insert(const board_setup_piece_t *piece, const void *values, board_s
     case BOARD_SETUP_VALUE:
         if (is_text(field)) return board_setup_write_escaped(write, ctx, text_of(field, values));
         snprintf(text, sizeof(text), "%ld", (long)number_of(field, values));
-        return write_text(write, ctx, text);
+        return board_setup_write_text(write, ctx, text);
     case BOARD_SETUP_CHECKED:
         on = field->kind == BOARD_SETUP_BOOL ? flag_of(field, values) : strcmp(text_of(field, values), piece->choice) == 0;
-        return write_text(write, ctx, on ? " checked" : "");
+        return board_setup_write_text(write, ctx, on ? " checked" : "");
     case BOARD_SETUP_SELECTED:
-        return write_text(write, ctx, strcmp(text_of(field, values), piece->choice) == 0 ? " selected" : "");
+        return board_setup_write_text(write, ctx, strcmp(text_of(field, values), piece->choice) == 0 ? " selected" : "");
     case BOARD_SETUP_OPTIONS: {
         board_setup_options_t options = {.value = text_of(field, values), .write = write, .ctx = ctx, .sent = true};
         field->options(&options, values);
@@ -304,7 +304,8 @@ bool board_setup_form_send(const board_setup_form_t *form, const void *values, b
                            board_setup_write_t write, void *ctx)
 {
     for (size_t i = 0; i < form->piece_count; ++i) {
-        if (!write_text(write, ctx, form->pieces[i].html) || !insert(&form->pieces[i], values, network, network_ctx, write, ctx)) return false;
+        if (!board_setup_write_text(write, ctx, form->pieces[i].html) || !insert(&form->pieces[i], values, network, network_ctx, write, ctx))
+            return false;
     }
     return true;
 }

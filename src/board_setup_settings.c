@@ -6,6 +6,7 @@
 #include "esp_log.h"
 #include "nvs.h"
 #include "nvs_flash.h"
+#include "sdkconfig.h"
 
 #include "board_setup_form_priv.h"
 #include "board_setup_priv.h"
@@ -150,6 +151,7 @@ board_setup_boot_t board_setup_boot_take(void)
     return boot == BOARD_SETUP_BOOT_SETTINGS || boot == BOARD_SETUP_BOOT_PHONE ? (board_setup_boot_t)boot : BOARD_SETUP_BOOT_PROGRAM;
 }
 
+#if CONFIG_BOARD_SETUP_BLE
 bool board_setup_aside_put(const void *data, size_t size)
 {
     nvs_handle_t nvs;
@@ -173,3 +175,4 @@ bool board_setup_aside_take(void *data, size_t size)
     nvs_close(nvs);
     return err == ESP_OK && has == size;
 }
+#endif

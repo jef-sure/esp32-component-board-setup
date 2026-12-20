@@ -24,6 +24,9 @@ const board_setup_field_t *board_setup_form_field(const board_setup_form_t *form
 /* The body of a POST, taken apart in place, into the values. The field that cannot be taken, or NULL. */
 const board_setup_field_t *board_setup_form_read(const board_setup_form_t *form, void *values, char *body, board_setup_commands_t *commands);
 
+/* Sends the text as it is; an empty one is not sent. False: no more can be sent. */
+bool board_setup_write_text(board_setup_write_t write, void *ctx, const char *text);
+
 /* Sends the text with what HTML reads as its own as entities; false: no more can be sent. */
 bool board_setup_write_escaped(board_setup_write_t write, void *ctx, const char *text);
 

@@ -118,36 +118,35 @@ size_t board_setup_networks_tidy(board_setup_network_t *list, size_t count)
     return kept;
 }
 
-static bool write_text(board_setup_write_t write, void *ctx, const char *text)
-{
-    return write(ctx, text, strlen(text));
-}
-
 /* A choice of the list: the name as the value, and "open" after it for a network without a password. */
 static bool send_choice(const board_setup_network_t *network, bool checked, board_setup_write_t write, void *ctx)
 {
-    return write_text(write, ctx, "<label><input type=\"radio\" name=\"wifi_ssid\" value=\"") && board_setup_write_escaped(write, ctx, network->ssid) &&
-           write_text(write, ctx, checked ? "\" checked> " : "\"> ") && board_setup_write_escaped(write, ctx, network->ssid) &&
-           write_text(write, ctx, network->open ? " (open)</label><br>" : "</label><br>");
+    return board_setup_write_text(write, ctx, "<label><input type=\"radio\" name=\"wifi_ssid\" value=\"") &&
+           board_setup_write_escaped(write, ctx, network->ssid) && board_setup_write_text(write, ctx, checked ? "\" checked> " : "\"> ") &&
+           board_setup_write_escaped(write, ctx, network->ssid) &&
+           board_setup_write_text(write, ctx, network->open ? " (open)</label><br>" : "</label><br>");
 }
 
 bool board_setup_network_send(void *view_, board_setup_write_t write, void *ctx)
 {
     const board_setup_network_view_t *view   = view_;
     bool                              listed = false;
-    if (!write_text(write, ctx, "<fieldset><legend>Wi-Fi</legend>")) return false;
+    if (!board_setup_write_text(write, ctx, "<fieldset><legend>Wi-Fi</legend>")) return false;
     for (size_t i = 0; i < view->count; ++i) {
         const bool checked = !listed && view->current && strcmp(view->current, view->list[i].ssid) == 0;
         listed             = listed || checked;
         if (!send_choice(&view->list[i], checked, write, ctx)) return false;
     }
     /* the field comes after the list: a name typed in is the last one sent, and is taken over the one chosen */
-    if (!write_text(write, ctx, "<label>Other network <input name=\"wifi_ssid\" maxlength=\"32\" value=\"") ||
+    if (!board_setup_write_text(write, ctx, "<label>Other network <input name=\"wifi_ssid\" maxlength=\"32\" value=\"") ||
         (view->current && !listed && !board_setup_write_escaped(write, ctx, view->current)) ||
-        !write_text(write, ctx, "\"></label><br><label>Password <input type=\"password\" name=\"wifi_password\" maxlength=\"64\" autocomplete=\"off\"></label>"))
+        !board_setup_write_text(write, ctx,
+                                "\"></label><br><label>Password <input type=\"password\" name=\"wifi_password\" maxlength=\"64\" autocomplete=\"off\"></label>"))
         return false;
-    if (view->problem && (!write_text(write, ctx, "<p>") || !board_setup_write_escaped(write, ctx, view->problem) || !write_text(write, ctx, "</p>"))) return false;
-    return write_text(write, ctx, "<p><a href=\"/\">Look for networks again</a></p></fieldset>");
+    if (view->problem && (!board_setup_write_text(write, ctx, "<p>") || !board_setup_write_escaped(write, ctx, view->problem) ||
+                          !board_setup_write_text(write, ctx, "</p>")))
+        return false;
+    return board_setup_write_text(write, ctx, "<p><a href=\"/\">Look for networks again</a></p></fieldset>");
 }
 
 bool board_setup_network_unchanged(const char *current, const char *ssid, const char *password)

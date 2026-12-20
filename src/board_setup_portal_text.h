@@ -18,7 +18,7 @@ size_t board_setup_dns_answer(const uint8_t *query, size_t length, uint32_t addr
 bool board_setup_wifi_qr(char *out, size_t size, const char *ssid, const char *password);
 
 typedef struct {
-    char   ssid[33];
+    char   ssid[33]; /* the name, ended with NUL */
     int8_t rssi;
     bool   open;
 } board_setup_network_t;

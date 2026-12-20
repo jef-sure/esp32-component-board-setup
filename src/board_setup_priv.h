@@ -6,6 +6,7 @@
 
 #include "board_setup.h"
 #include "esp_err.h"
+#include "sdkconfig.h"
 
 enum { BOARD_SETUP_NAME_SIZE = 30 }; /* "CLOCK-XXYYZZ" and its end: a name of BLE has at most 29 bytes */
 
@@ -22,9 +23,11 @@ typedef enum {
 bool               board_setup_boot_ask(board_setup_boot_t boot);
 board_setup_boot_t board_setup_boot_take(void);
 
+#if CONFIG_BOARD_SETUP_BLE
 /* The network put aside while the phone gives another one; taking it forgets it. */
 bool board_setup_aside_put(const void *data, size_t size);
 bool board_setup_aside_take(void *data, size_t size);
+#endif
 
 void board_setup_form_erase(const board_setup_form_t *form);
 

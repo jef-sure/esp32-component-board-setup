@@ -4,7 +4,8 @@
 #include "board_setup.h"
 #include "board_setup_priv.h"
 
-static const board_setup_form_t *started_form;
+/* read by the commands of Tcl in a task of their own */
+static const board_setup_form_t *volatile started_form;
 
 bool board_setup_start(const board_setup_t *setup)
 {
