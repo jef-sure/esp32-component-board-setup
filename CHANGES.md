@@ -12,18 +12,21 @@
   network chosen is not saved: the page asks to choose one. With the access point the firmware has no Bluetooth and no
   network_provisioning.
 - A program of 0.0.2 moved to the access point needs a `pop` of 8 to 63 bytes, or `board_setup_start()` returns false,
-  and `CONFIG_LWIP_MAX_SOCKETS=16` is recommended: the portal's sockets add up to 11, one more than ESP-IDF gives.
+  and `CONFIG_LWIP_MAX_SOCKETS` of 16 or more, or the build stops: the portal's sockets add up to 11, one more than
+  ESP-IDF gives.
+- DGX 0.12.21 or a later 0.12 is needed, instead of 0.12.13.
 - `board_setup_settings()` on the access point: when the network is not reached in a minute, the same page comes up on
   the access point, for 5 minutes after it was last opened.
 - ESP32-S2 is served, set up on the access point.
 - `wifi_ssid` and `wifi_password` are reserved names of the form, as `cancel`, `clear_wifi` and `clear_all` are, with
   either way of the setup: a page with such a field, which built before, now stops the build.
-- The Tcl commands `board_setup` with `CONFIG_DGX_ENABLE_TCL` (DGX 0.12.21 or later): `connected`, `has_time`,
-  `settings`, and `get` and `put` of the form as a dictionary. `put` works as `settings_put()`.
+- The Tcl commands `board_setup` with `CONFIG_DGX_ENABLE_TCL`: `connected`, `has_time`, `settings`, and `get` and
+  `put` of the form as a dictionary. `put` works as `settings_put()`.
 - Built with ESP-IDF 6.1 for ESP32-S3 over BLE and on the access point, for ESP32, S2, C3 and C6 on the access point,
-  for S3 with Tcl, and for the computer with Tcl, where the commands are tested (`test/tcl`); with 5.5.5 for ESP32, S3
-  and C3 over BLE and on the access point, and for S2 on the access point. The form and the texts of the portal (the DNS
-  answer, the QR code, the network section of the page) are tested on the computer (`test/host`).
+  for S3 with Tcl, and for the computer with Tcl, where the commands are tested with a form and without one
+  (`test/tcl`); with 5.5.5 for ESP32, S3 and C3 over BLE and on the access point, and for S2 on the access point. The
+  form and the texts of the portal (the DNS answer, the QR code, the network section of the page) are tested on the
+  computer (`test/host`).
 
 ## 0.0.2 - 2026-11-29
 

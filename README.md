@@ -42,11 +42,12 @@ void app_main(void)
   With the suffix the name has at most 29 bytes, so `name` has at most 22.
 - `pop` is the proof of possession. The QR code carries it, so it is no secret: it pairs the phone with this device.
   Over BLE neither `pop` nor `name` may have `"` or `\`, or the setup does not start. On the access point `pop` is the
-  password of the access point, any characters, 8 to 63 bytes long. The log prints it at the Info level when the access
-  point comes up.
+  password of the access point, any characters, 8 to 63 bytes long. When the access point comes up, the log prints its
+  name and the address of the page at the Info level, and the password only at the Debug level.
 - `screen` is a `dgx_screen_t *` of [jef-sure/dgx](https://components.espressif.com/components/jef-sure/dgx), which the
-  component brings. NULL: no picture. Over BLE the device is then chosen in the application by its name, with the proof
-  of possession typed; on the access point the phone joins it by its name, with `pop` as the password.
+  component brings: 0.12.21 or a later 0.12. NULL: no picture. Over BLE the device is then chosen in the application
+  by its name, with the proof of possession typed; on the access point the phone joins it by its name, with `pop` as
+  the password.
 - `ntp` is the time server; NULL is `pool.ntp.org`.
 - The time zone is the program's: `TZ`, as above.
 
@@ -75,8 +76,8 @@ messages of the portal are in English.
 - The networks found around the device are a list of radio buttons, the strongest first, an open one marked "(open)";
   the network the device has is chosen already. A name that is not valid UTF-8 is not listed, because a browser would
   change its bytes.
-- The field "Other network" below the list takes a network that is not in it, such as a hidden one, up to 32
-  characters. A name typed there is taken instead of the one chosen in the list.
+- The field "Other network" below the list takes a network that is not in it, such as a hidden one, up to 32 bytes. A
+  name typed there is taken instead of the one chosen in the list.
 - Then the password, up to 64 characters.
 - The link "Look for networks again" opens the page anew. Opening the page starts a scan, at most once in 10 seconds,
   and the list shows the last scan finished.
@@ -88,13 +89,15 @@ When the form is sent:
   lose the page for a while; it joins again and the page comes back.
 - A network that connects is kept with the values of the form. The page says "Connected. The device restarts.", and the
   device restarts. One that does not brings the page back with the reason (wrong password, no such network, no
-  connection) and the values typed; the display says "no connection, try again".
+  connection) and the values typed, and the network tried is chosen again: in the list, or in the field when it is not
+  listed. The display says "no connection, try again".
 - A network with an empty password is tried as an open one.
 - The network the device already has, with the password left empty, is not tried: the form is saved at once. So the
   settings are changed without typing the password of the network again. A form with no network chosen keeps the
   network too.
 - On the first setup, when the device keeps no network, a form with no network chosen is not saved: the page comes back
-  with "Choose a network." and the values typed.
+  with "Choose a network." and the values typed, with no network chosen and the field empty. While a network is tried,
+  such a form only brings the browser back to the trial.
 
 Nothing of a network tried is written to flash until it connects, so the network kept before stays when it fails.
 
@@ -148,8 +151,9 @@ void settings_saved(const settings_t *before, settings_t *after);          /* <f
 ```
 
 `settings_saved()` cannot refuse a form; it may change `after`, and then a number or a choice out of its limits takes
-its start value.
-It is called for the page only, not for `settings_put()`.
+its start value. It is called for the page only, not for `settings_put()`. On the access point a form sent with another
+network is not saved until that network connects, so `settings_saved()` is called once, then, and not for a network
+that fails.
 
 `board_setup_settings()`, called by a button or a widget, restarts the device into the settings. `board_setup_start()`
 does not return in that boot: the device connects to its network and serves the page there, with its address on the
@@ -194,7 +198,7 @@ dropped, and the name is cut to 32 bytes. An empty one is the device's own, `clo
 
 ## Tcl
 
-With `CONFIG_DGX_ENABLE_TCL=y` (DGX 0.12.21 or later) the Tcl interpreter of DGX has the commands `board_setup`.
+With `CONFIG_DGX_ENABLE_TCL=y` the Tcl interpreter of DGX has the commands `board_setup`.
 `dgx_tcl_init()` adds them itself, so a script run by `dgx_ui_run()` of dgx-ui has them with no call in C.
 `board_setup_start()` stays in C and runs before the interpreter; the commands use the form given to it. They run on the
 computer too (the linux target of ESP-IDF).
@@ -224,7 +228,9 @@ On the computer `connected` and `has_time` give 1, and `get` and `put` use the N
 ## Configuration
 
 The way of the setup is chosen in menuconfig, "Board setup" → "Setup of the network", or in `sdkconfig.defaults` of the
-program. Only that way is built in: with the access point the firmware has neither Bluetooth nor network_provisioning.
+program. Only that way is built in: with the access point the firmware has neither Bluetooth nor network_provisioning. The
+component manager downloads network_provisioning, and the build compiles it, with either way; with the access point
+nothing of it is linked.
 
 Over BLE:
 
@@ -245,18 +251,17 @@ On the access point:
 ```
 # on a chip with BLE; on one without it this is the default
 CONFIG_BOARD_SETUP_BY_AP=y
-# recommended: the portal takes a socket for the DNS, 3 for the HTTP server and up to 7 for browsers, and ESP-IDF
-# gives 10; with 10 a seventh connection of the browsers is closed at once instead of the oldest one
+# 16 at least, or the build stops: the portal takes a socket for the DNS, 3 for the HTTP server and up to 7 for
+# browsers, and with the 10 ESP-IDF gives a seventh connection of the browsers is closed at once instead of the oldest
+# one; a program that uses sockets of its own sets more
 CONFIG_LWIP_MAX_SOCKETS=16
-# recommended: the program takes the 1500 KB of this table instead of 1 MB
+# the program gets the 1500 KB of this table instead of 1 MB
 CONFIG_PARTITION_TABLE_SINGLE_APP_LARGE=y
 ```
 
-With ESP-IDF 6.1 the test program of `test/build` on the access point takes 898 KB on ESP32-S2, 929 KB on S3, 995 KB on
-C3 and 1088 KB on C6: the 1024 KB of the default table leaves a program little room, and on C6 none.
-
-ESP-IDF 5.5 warns "Missing kconfig option" once at the first configuration: the manifest of the component asks for the
-way of the setup before it is known. The build goes on.
+With ESP-IDF 6.1 the test program of `test/build` on the access point takes 899 KB on ESP32-S2, 929 KB on S3, 996 KB on
+C3 and 1090 KB on C6. The 1024 KB of the default table leave a program little room on the first three; ESP32-C6 needs
+the large table.
 
 `CONFIG_BOARD_SETUP_QR_IN_LOG=y` prints the QR code to the console as well, for debugging; it is off by default.
 
