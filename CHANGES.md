@@ -27,11 +27,14 @@
   `put` of the form as a dictionary. `put` works as `settings_put()`.
 - Tried on a CYD (ESP32-2432S028, ESP32-D0WD-V3) with ESP-IDF 6.1 and a Samsung phone on Android 17: the phone opened
   the page by itself on the access point 4.3.2.1, and the QR code of the page replaced the one of the network when it
-  joined; a wrong password gave "Connecting to the network…", then the page again; the right one connected, the network
-  was written to flash, and the device came back in it with the time from the network. `board_setup_settings()`, which
+  joined; the networks around were listed with their signal and lock, and a form sent with no network chosen got the
+  box "Choose a network." at the top of the section; a wrong password gave "Connecting to the network…", then the page
+  again with the reason; the right one connected, the display said "connected, restarting…", the network was written to
+  flash, and the device came back in it with the time from the network. `board_setup_settings()`, which
   the test program calls on its button BOOT, restarted the device into the page of settings in the home network, opened
   by its QR code and by `http://<host_name>.local/`; a value changed there (the brightness, 80 to 60) went through
-  `settings_saved()` and was read back after the restart.
+  `settings_saved()` and was read back after the restart; "Forget the Wi-Fi network" sent there restarted the device into
+  the access point, and the page there came up with the command not chosen.
 - Built with ESP-IDF 6.1 for ESP32-S3 over BLE and on the access point, for ESP32, S2, C3 and C6 on the access point,
   for S3 with Tcl, and for the computer with Tcl, where the commands are tested with a form and without one
   (`test/tcl`); with 5.5.5 for ESP32, S3 and C3 over BLE and on the access point, and for S2 on the access point. The
