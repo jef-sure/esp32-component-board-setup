@@ -60,3 +60,4 @@ files:
     - "include/**/*.h"
     - "src/**/*.c"
     - "src/**/*.h"
+    - "src/**/*.tcmd"  # the commands board_setup of Tcl

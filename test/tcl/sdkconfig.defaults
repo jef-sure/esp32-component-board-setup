@@ -1,0 +1,2 @@
+# The Tcl interpreter of DGX, which the commands board_setup are made for
+CONFIG_DGX_ENABLE_TCL=y

@@ -2,11 +2,19 @@
 #include "esp_log.h"
 
 #include "board_setup.h"
+#include "board_setup_priv.h"
+
+static const board_setup_form_t *started_form;
 
 bool board_setup_start(const board_setup_t *setup)
 {
-    (void)setup;
+    started_form = setup ? setup->form : NULL;
     return true;
+}
+
+const board_setup_form_t *board_setup_started_form(void)
+{
+    return started_form;
 }
 
 void board_setup_settings(void)

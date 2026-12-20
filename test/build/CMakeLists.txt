@@ -2,6 +2,10 @@
 #
 #     idf.py -B build-<chip>-<way> -DSDKCONFIG_DEFAULTS="sdkconfig.<way>" set-target <chip> build
 #
+# and with the commands board_setup of Tcl:
+#
+#     idf.py -B build-<chip>-<way>-tcl -DSDKCONFIG_DEFAULTS="sdkconfig.<way>;sdkconfig.tcl" set-target <chip> build
+#
 cmake_minimum_required(VERSION 3.16)
 # the component this project lies in, taken by its directory, so its name in the build is the directory's
 get_filename_component(BOARD_SETUP_COMPONENT_DIR "${CMAKE_CURRENT_LIST_DIR}/../.." ABSOLUTE)

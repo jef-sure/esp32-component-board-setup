@@ -1,0 +1,6 @@
+prefix board_setup_tcl_
+command board_setup connected
+command board_setup has_time
+command board_setup settings
+command board_setup get
+command board_setup put {values value}

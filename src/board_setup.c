@@ -37,8 +37,9 @@ static const char *TAG = "board_setup";
 #define LOOK_MS    100
 enum { HOST_NAME_SIZE = 33 }; /* a name in the network has at most 32 bytes */
 
-static esp_timer_handle_t reconnect_timer;
-static volatile bool      connected, has_time;
+static esp_timer_handle_t        reconnect_timer;
+static volatile bool             connected, has_time;
+static const board_setup_form_t *started_form;
 
 static void reconnect(void *arg)
 {
@@ -249,6 +250,8 @@ bool board_setup_start(const board_setup_t *setup)
         ESP_LOGE(TAG, "board_setup_start: a name and a proof of possession");
         return false;
     }
+    /* the settings are the program's whatever the network does */
+    started_form = setup->form;
 #if !CONFIG_BOARD_SETUP_BLE
     /* it is the password of the access point, which WPA2 takes as a passphrase */
     const size_t pop_length = strlen(setup->pop);
@@ -293,6 +296,11 @@ bool board_setup_start(const board_setup_t *setup)
 void board_setup_settings(void)
 {
     if (board_setup_boot_ask(BOARD_SETUP_BOOT_SETTINGS)) esp_restart();
+}
+
+const board_setup_form_t *board_setup_started_form(void)
+{
+    return started_form;
 }
 
 bool board_setup_connected(void)

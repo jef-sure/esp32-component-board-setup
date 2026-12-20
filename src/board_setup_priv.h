@@ -28,6 +28,9 @@ bool board_setup_aside_take(void *data, size_t size);
 
 void board_setup_form_erase(const board_setup_form_t *form);
 
+/* The form board_setup_start() was given last; NULL: none, or it has not been called. */
+const board_setup_form_t *board_setup_started_form(void);
+
 /*
  * Takes a network over BLE as the device name, and returns true once the device has connected with it; false when the
  * setup does not start, or no phone has come in wait_ms (0: without a limit). Wi-Fi is initialized and not started.
