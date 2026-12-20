@@ -23,7 +23,10 @@ typedef struct {
     bool   open;
 } board_setup_network_t;
 
-/* Takes out the empty names and repeats, the strongest signal of a name stays, strongest first; returns the new count. */
+/*
+ * Takes out the empty names, those that are not valid UTF-8 (a browser would change their bytes, so the list cannot send them
+ * back; such a network can still be typed in by hand) and repeats, the strongest signal of a name stays, strongest first; returns the new count.
+ */
 size_t board_setup_networks_tidy(board_setup_network_t *list, size_t count);
 
 typedef struct {

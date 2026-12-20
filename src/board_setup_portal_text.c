@@ -77,6 +77,29 @@ bool board_setup_wifi_qr(char *out, size_t size, const char *ssid, const char *p
     return fits;
 }
 
+/* Well-formed UTF-8: no overlong forms, surrogates, code points above U+10FFFF or cut sequences. */
+static bool utf8_valid(const char *text)
+{
+    const uint8_t *s = (const uint8_t *)text;
+    while (*s) {
+        const uint8_t c = *s;
+        size_t        extra;
+        uint32_t      point, least;
+        if (c < 0x80) extra = 0, point = c, least = 0;
+        else if (c >= 0xc2 && c <= 0xdf) extra = 1, point = c & 0x1f, least = 0x80;
+        else if ((c & 0xf0) == 0xe0) extra = 2, point = c & 0x0f, least = 0x800;
+        else if (c >= 0xf0 && c <= 0xf4) extra = 3, point = c & 0x07, least = 0x10000;
+        else return false;
+        for (size_t i = 1; i <= extra; ++i) {
+            if ((s[i] & 0xc0) != 0x80) return false;
+            point = point << 6 | (s[i] & 0x3f);
+        }
+        if (point < least || point > 0x10ffff || (point >= 0xd800 && point <= 0xdfff)) return false;
+        s += extra + 1;
+    }
+    return true;
+}
+
 size_t board_setup_networks_tidy(board_setup_network_t *list, size_t count)
 {
     /* strongest first; the order of equal signals stays */
@@ -88,7 +111,7 @@ size_t board_setup_networks_tidy(board_setup_network_t *list, size_t count)
     }
     size_t kept = 0;
     for (size_t i = 0; i < count; ++i) {
-        bool seen = !list[i].ssid[0];
+        bool seen = !list[i].ssid[0] || !utf8_valid(list[i].ssid);
         for (size_t k = 0; k < kept && !seen; ++k) seen = strcmp(list[k].ssid, list[i].ssid) == 0;
         if (!seen) list[kept++] = list[i];
     }

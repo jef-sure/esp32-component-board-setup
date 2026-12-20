@@ -123,6 +123,13 @@ class PortalTest(unittest.TestCase):
         out = self.run_it("tidy", "A:-70", ":-10", "B:-50", "A:-40").split()
         self.assertEqual(out, ["A:-40:closed", "B:-50:closed"])
 
+    def test_networks_tidy_drops_what_is_not_utf8(self):
+        raw = [b"\xff\xfe:-10", b"\xc0\xaf:-11", b"ab\xe2\x82:-12", b"\xed\xa0\x80:-13", b"\xf4\x90\x80\x80:-14",
+               "Сеть".encode() + b":-60", b"ok:-70"]
+        out = subprocess.run([str(self.binary), "tidy", *raw], capture_output=True)
+        self.assertEqual(out.returncode, 0)
+        self.assertEqual(out.stdout.decode().split(), ["Сеть:-60:closed", "ok:-70:closed"])
+
     def test_networks_tidy_keeps_open_of_the_strongest(self):
         out = self.run_it("tidy", "A:-70:open", "A:-40").split()
         self.assertEqual(out, ["A:-40:closed"])
