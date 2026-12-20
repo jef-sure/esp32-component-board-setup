@@ -18,6 +18,9 @@ esp_err_t board_setup_http_page(httpd_req_t *req, const board_setup_form_t *form
 /* status: "303 See Other" after a form, "302 Found" to send a browser to the portal. */
 esp_err_t board_setup_http_redirect(httpd_req_t *req, const char *status, const char *location);
 
+/* The look of the pages the component makes itself: the font of the system, in a column that a phone shows whole. */
+#define BOARD_SETUP_HTTP_STYLE "body{font-family:system-ui,sans-serif;max-width:28rem;margin:0 auto;padding:16px;line-height:1.4}"
+
 /* A short page: the title, what head adds to its head, a line of text and the field it names. */
 esp_err_t board_setup_http_text(httpd_req_t *req, const char *title, const char *head, const char *text, const char *field);
 

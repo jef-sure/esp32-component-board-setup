@@ -1,5 +1,6 @@
 #include "board_setup_portal_text.h"
 
+#include <stdio.h>
 #include <string.h>
 
 #define DNS_HEADER 12
@@ -118,35 +119,87 @@ size_t board_setup_networks_tidy(board_setup_network_t *list, size_t count)
     return kept;
 }
 
-/* A choice of the list: the name as the value, and "open" after it for a network without a password. */
+/*
+ * The look of the section, every rule under its class so that it styles nothing else of the page; the program's CSS can
+ * change any of it. A row is as high as a finger needs; the bars and the lock stand at its right.
+ */
+static const char STYLE[] =
+    "<style>"
+    ".board-setup-wifi{border:1px solid #ccc;border-radius:8px;padding:4px 12px 12px;margin:0 0 16px;min-width:0}"
+    ".board-setup-wifi legend{padding:0 4px;font-weight:600}"
+    ".board-setup-wifi .again{text-align:right;margin:0 0 4px}"
+    ".board-setup-wifi .net{display:flex;align-items:center;gap:10px;min-height:44px;border-bottom:1px solid #e4e4e4}"
+    ".board-setup-wifi .net input{flex:none;width:20px;height:20px;margin:0}"
+    ".board-setup-wifi .ssid{flex:1;min-width:0;overflow-wrap:anywhere}"
+    ".board-setup-wifi .bars{flex:none;display:flex;align-items:flex-end;gap:2px;height:16px}"
+    ".board-setup-wifi .bars i{width:4px;background:#ccc}"
+    ".board-setup-wifi .bars i:nth-child(1){height:25%}"
+    ".board-setup-wifi .bars i:nth-child(2){height:50%}"
+    ".board-setup-wifi .bars i:nth-child(3){height:75%}"
+    ".board-setup-wifi .bars i:nth-child(4){height:100%}"
+    ".board-setup-wifi .bars .on{background:#333}"
+    ".board-setup-wifi .lock{flex:none;width:2.5em;text-align:right;color:#555}"
+    ".board-setup-wifi .field{display:block;margin-top:12px}"
+    ".board-setup-wifi input:not([type=radio]),.board-setup-wifi select{display:block;width:100%;box-sizing:border-box;padding:8px;"
+    "margin-top:4px;font:inherit}"
+    "</style>";
+
+int board_setup_network_bars(int rssi)
+{
+    return rssi >= -55 ? 4 : rssi >= -65 ? 3 : rssi >= -75 ? 2 : 1;
+}
+
+/* The bars of the signal, the lit ones first, with the signal in dBm for a finger held on them and for a reader. */
+static bool send_bars(int rssi, board_setup_write_t write, void *ctx)
+{
+    char      text[64];
+    const int lit = board_setup_network_bars(rssi);
+    snprintf(text, sizeof(text), "<span class=\"bars\" title=\"%d dBm\" aria-label=\"%d dBm\">", rssi, rssi);
+    if (!board_setup_write_text(write, ctx, text)) return false;
+    for (int i = 0; i < 4; ++i)
+        if (!board_setup_write_text(write, ctx, i < lit ? "<i class=\"on\"></i>" : "<i></i>")) return false;
+    return board_setup_write_text(write, ctx, "</span>");
+}
+
+/* A row of the list: the name as the value, its signal, and a lock, or "open" for a network without a password. */
 static bool send_choice(const board_setup_network_t *network, bool checked, board_setup_write_t write, void *ctx)
 {
-    return board_setup_write_text(write, ctx, "<label><input type=\"radio\" name=\"wifi_ssid\" value=\"") &&
-           board_setup_write_escaped(write, ctx, network->ssid) && board_setup_write_text(write, ctx, checked ? "\" checked> " : "\"> ") &&
+    return board_setup_write_text(write, ctx, "<label class=\"net\"><input type=\"radio\" name=\"wifi_ssid\" value=\"") &&
            board_setup_write_escaped(write, ctx, network->ssid) &&
-           board_setup_write_text(write, ctx, network->open ? " (open)</label><br>" : "</label><br>");
+           board_setup_write_text(write, ctx, checked ? "\" checked><span class=\"ssid\">" : "\"><span class=\"ssid\">") &&
+           board_setup_write_escaped(write, ctx, network->ssid) && board_setup_write_text(write, ctx, "</span>") &&
+           send_bars(network->rssi, write, ctx) &&
+           board_setup_write_text(write, ctx, network->open ? "<span class=\"lock\">open</span></label>"
+                                                            : "<span class=\"lock\" aria-label=\"secured\">\xF0\x9F\x94\x92</span></label>");
 }
 
 bool board_setup_network_send(void *view_, board_setup_write_t write, void *ctx)
 {
     const board_setup_network_view_t *view   = view_;
     bool                              listed = false;
-    if (!board_setup_write_text(write, ctx, "<fieldset><legend>Wi-Fi</legend>")) return false;
+    if (!board_setup_write_text(write, ctx, "<fieldset class=\"board-setup-wifi\"><legend>Wi-Fi</legend>") ||
+        !board_setup_write_text(write, ctx, STYLE) ||
+        !board_setup_write_text(write, ctx, "<p class=\"again\"><a href=\"/\">Look for networks again</a></p>"))
+        return false;
+    if (!view->count && !board_setup_write_text(write, ctx, "<p>No networks found.</p>")) return false;
     for (size_t i = 0; i < view->count; ++i) {
         const bool checked = !listed && view->current && strcmp(view->current, view->list[i].ssid) == 0;
         listed             = listed || checked;
         if (!send_choice(&view->list[i], checked, write, ctx)) return false;
     }
     /* the field comes after the list: a name typed in is the last one sent, and is taken over the one chosen */
-    if (!board_setup_write_text(write, ctx, "<label>Other network <input name=\"wifi_ssid\" maxlength=\"32\" value=\"") ||
+    if (!board_setup_write_text(write, ctx,
+                                "<label class=\"field\">Other network<input name=\"wifi_ssid\" maxlength=\"32\" autocapitalize=\"none\" "
+                                "autocorrect=\"off\" spellcheck=\"false\" value=\"") ||
         (view->current && !listed && !board_setup_write_escaped(write, ctx, view->current)) ||
         !board_setup_write_text(write, ctx,
-                                "\"></label><br><label>Password <input type=\"password\" name=\"wifi_password\" maxlength=\"64\" autocomplete=\"off\"></label>"))
+                                "\"></label><label class=\"field\">Password<input type=\"password\" name=\"wifi_password\" maxlength=\"64\" "
+                                "autocomplete=\"current-password\"></label>"))
         return false;
     if (view->problem && (!board_setup_write_text(write, ctx, "<p>") || !board_setup_write_escaped(write, ctx, view->problem) ||
                           !board_setup_write_text(write, ctx, "</p>")))
         return false;
-    return board_setup_write_text(write, ctx, "<p><a href=\"/\">Look for networks again</a></p></fieldset>");
+    return board_setup_write_text(write, ctx, "</fieldset>");
 }
 
 bool board_setup_network_unchanged(const char *current, const char *ssid, const char *password)

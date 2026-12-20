@@ -82,10 +82,11 @@ esp_err_t board_setup_http_redirect(httpd_req_t *req, const char *status, const 
 
 esp_err_t board_setup_http_text(httpd_req_t *req, const char *title, const char *head, const char *text, const char *field)
 {
-    char      page[448];
+    char      page[576];
     const int length = snprintf(page, sizeof(page),
                                 "<!DOCTYPE html><html><head><meta charset=\"utf-8\"><meta name=\"viewport\" "
-                                "content=\"width=device-width, initial-scale=1\">%s<title>%s</title></head><body><p>%s%s</p></body></html>",
+                                "content=\"width=device-width, initial-scale=1\">%s<title>%s</title><style>" BOARD_SETUP_HTTP_STYLE
+                                "</style></head><body><p>%s%s</p></body></html>",
                                 head, title, text, field);
     httpd_resp_set_type(req, "text/html; charset=utf-8");
     httpd_resp_set_hdr(req, "Cache-Control", "no-store");

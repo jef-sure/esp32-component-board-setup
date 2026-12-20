@@ -56,6 +56,14 @@ static const char *TAG = "board_setup";
 /* the waiting task waits so long for the server to keep the values of a network connected */
 #define KEEP_MS 5000
 
+/*
+ * The address of the access point is a public one, not 192.168.4.1 of ESP-IDF: Android takes the answer to its check
+ * for a portal only when the name of the check resolves to an address that is not private; with a private one it shows
+ * "No internet connection" and offers no page.
+ */
+#define AP_ADDRESS ESP_IP4TOADDR(4, 3, 2, 1)
+#define AP_NETMASK ESP_IP4TOADDR(255, 255, 255, 0)
+
 ESP_EVENT_DEFINE_BASE(BOARD_SETUP_PORTAL_EVENT);
 enum { PORTAL_EVENT_TRIAL = 0 }; /* a trial has started; its data is its number */
 
@@ -117,13 +125,16 @@ static board_setup_asked_t       asked;
 static char                      url[URL_SIZE];
 static volatile bool             done;
 static volatile TickType_t       opened;
+/* A phone has joined the access point or left it: the waiting task looks how many are on it and redraws the screen. */
+static volatile bool             stations_changed;
 
 /* The page of a program that has no form: only the network. */
 static bool                      own_read = true;
 static char                      own_kept;
 static const board_setup_piece_t own_pieces[] = {
     {"<!DOCTYPE html><html><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">"
-     "<title>Wi-Fi</title></head><body><form method=\"post\">",
+     "<title>Wi-Fi</title><style>" BOARD_SETUP_HTTP_STYLE
+     "button{display:block;width:100%;padding:12px;font:inherit}</style></head><body><form method=\"post\">",
      BOARD_SETUP_NETWORK, NULL, NULL, NULL},
     {"<button type=\"submit\">Connect</button></form></body></html>", BOARD_SETUP_NOTHING, NULL, NULL, NULL},
 };
@@ -232,6 +243,8 @@ static void on_event(void *arg, esp_event_base_t base, int32_t id, void *data)
         take();
         if (*(const uint32_t *)data == trial_number) trial_heard = true;
         give();
+    } else if (base == WIFI_EVENT && (id == WIFI_EVENT_AP_STACONNECTED || id == WIFI_EVENT_AP_STADISCONNECTED)) {
+        stations_changed = true;
     } else if (base == WIFI_EVENT && id == WIFI_EVENT_SCAN_DONE) {
         take_scan(data);
     } else if (base == WIFI_EVENT && id == WIFI_EVENT_STA_DISCONNECTED) {
@@ -677,7 +690,7 @@ static void dns_stop(void)
     free(self);
 }
 
-/* What the portal has started, to stop it, and the DHCP server of an access point that was there before it. */
+/* What the portal has started, to stop it, and the address and the DHCP server of an access point that was there before it. */
 typedef struct {
     esp_netif_t         *ap;
     bool                 ap_made, handlers, mode_set, wifi_started;
@@ -686,19 +699,22 @@ typedef struct {
     bool                 dhcp_set, dhcp_stopped;
     dhcps_offer_t        dns_offered;
     esp_netif_dns_info_t dns_before;
+    esp_netif_ip_info_t  ip_before;
 } up_t;
 static up_t up;
 
-/* The access point gives its own address as the DNS, and the address of the portal (DHCP option 114, RFC 8910). */
-static void dhcp_options(esp_netif_t *ap, const esp_netif_ip_info_t *info)
+/* The access point takes the address of the portal, and its DHCP server gives that address as the DNS. */
+static bool dhcp_options(esp_netif_t *ap)
 {
-    dhcps_offer_t        offer = OFFER_DNS;
-    esp_netif_dns_info_t dns   = {.ip.type = ESP_IPADDR_TYPE_V4, .ip.u_addr.ip4 = info->ip};
+    const esp_netif_ip_info_t info  = {.ip.addr = AP_ADDRESS, .netmask.addr = AP_NETMASK, .gw.addr = AP_ADDRESS};
+    dhcps_offer_t             offer = OFFER_DNS;
+    esp_netif_dns_info_t      dns   = {.ip.type = ESP_IPADDR_TYPE_V4, .ip.u_addr.ip4 = info.ip};
     if (!up.ap_made) {
         /*
-         * the program's access point gets its options back; ESP-IDF tells whether the DNS is offered unless its DHCP
-         * server is stopped. One that is not stopped, waiting to start (INIT) too, is started again after.
+         * the program's access point gets its address and options back; ESP-IDF tells whether the DNS is offered unless
+         * its DHCP server is stopped. One that is not stopped, waiting to start (INIT) too, is started again after.
          */
+        if (board_setup_failed("esp_netif_get_ip_info", esp_netif_get_ip_info(ap, &up.ip_before))) return false;
         esp_netif_dhcp_status_t status  = ESP_NETIF_DHCP_INIT;
         uint8_t                 offered = 0;
         up.dhcp_stopped = esp_netif_dhcps_get_status(ap, &status) == ESP_OK && status == ESP_NETIF_DHCP_STOPPED;
@@ -707,29 +723,25 @@ static void dhcp_options(esp_netif_t *ap, const esp_netif_ip_info_t *info)
         if (esp_netif_get_dns_info(ap, ESP_NETIF_DNS_MAIN, &up.dns_before) != ESP_OK) memset(&up.dns_before, 0, sizeof(up.dns_before));
         up.dhcp_set = true;
     }
+    /* the address is changed only with the DHCP server stopped */
     esp_netif_dhcps_stop(ap);
+    if (board_setup_failed("esp_netif_set_ip_info", esp_netif_set_ip_info(ap, &info))) return false;
     board_setup_failed("esp_netif_dhcps_option", esp_netif_dhcps_option(ap, ESP_NETIF_OP_SET, ESP_NETIF_DOMAIN_NAME_SERVER, &offer, sizeof(offer)));
     board_setup_failed("esp_netif_set_dns_info", esp_netif_set_dns_info(ap, ESP_NETIF_DNS_MAIN, &dns));
-    /* the server keeps the pointer: the text stays */
-    board_setup_failed("esp_netif_dhcps_option", esp_netif_dhcps_option(ap, ESP_NETIF_OP_SET, ESP_NETIF_CAPTIVEPORTAL_URI, url, strlen(url)));
     board_setup_failed("esp_netif_dhcps_start", esp_netif_dhcps_start(ap));
+    return true;
 }
 
-/*
- * The DHCP options of the program's access point as they were. Option 114 can be neither read nor taken away through
- * esp_netif: it is given the address RFC 8910 sets aside for a network without a portal.
- */
+/* The address and the DHCP options of the program's access point as they were. */
 static void dhcp_restore(esp_netif_t *ap)
 {
-    static const char unrestricted[] = "urn:ietf:params:capport:unrestricted";
     esp_netif_dhcps_stop(ap);
+    board_setup_failed("esp_netif_set_ip_info", esp_netif_set_ip_info(ap, &up.ip_before));
     board_setup_failed("esp_netif_dhcps_option",
                        esp_netif_dhcps_option(ap, ESP_NETIF_OP_SET, ESP_NETIF_DOMAIN_NAME_SERVER, &up.dns_offered, sizeof(up.dns_offered)));
     /* the address offered when the DNS is offered; none was set when it is 0 */
     if (up.dns_before.ip.type == ESP_IPADDR_TYPE_V4 && up.dns_before.ip.u_addr.ip4.addr)
         board_setup_failed("esp_netif_set_dns_info", esp_netif_set_dns_info(ap, ESP_NETIF_DNS_MAIN, &up.dns_before));
-    board_setup_failed("esp_netif_dhcps_option", esp_netif_dhcps_option(ap, ESP_NETIF_OP_SET, ESP_NETIF_CAPTIVEPORTAL_URI, (char *)unrestricted,
-                                                                        sizeof(unrestricted) - 1));
     /* on an interface that is down the server is left waiting to start, as ESP-IDF leaves it */
     if (!up.dhcp_stopped) board_setup_failed("esp_netif_dhcps_start", esp_netif_dhcps_start(ap));
 }
@@ -775,9 +787,9 @@ static bool start(const char *name, const char *pop)
         ESP_LOGE(TAG, "esp_netif_create_default_wifi_ap: no interface");
         return false;
     }
+    if (!dhcp_options(up.ap)) return false;
     if (board_setup_failed("esp_netif_get_ip_info", esp_netif_get_ip_info(up.ap, &info))) return false;
     snprintf(url, sizeof(url), "http://" IPSTR "/", IP2STR(&info.ip));
-    dhcp_options(up.ap, &info);
     if (!dns_start(info.ip.addr)) return false;
     if (board_setup_failed("esp_event_handler_register", esp_event_handler_register(WIFI_EVENT, ESP_EVENT_ANY_ID, on_event, NULL))) return false;
     if (board_setup_failed("esp_event_handler_register", esp_event_handler_register(IP_EVENT, IP_EVENT_STA_GOT_IP, on_event, NULL))) {
@@ -815,8 +827,21 @@ static bool start(const char *name, const char *pop)
     return up.server != NULL;
 }
 
-/* The state under the code. */
-static const char *state_of(trial_t now, const char *name)
+/*
+ * Whether a phone is on the access point, as Wi-Fi tells it once a phone has joined; while one is on it, it is asked at
+ * each look, so a phone gone is seen even when the list still had it at the event.
+ */
+static bool stations_on(bool before)
+{
+    static wifi_sta_list_t list; /* off the stack of the program's task */
+    if (!stations_changed && !before) return before;
+    stations_changed = false;
+    if (esp_wifi_ap_get_sta_list(&list) != ESP_OK) return before;
+    return list.num > 0;
+}
+
+/* The state under the code; idle: the text when no network is tried. */
+static const char *state_of(trial_t now, const char *idle)
 {
     switch (now) {
     case TRIAL_CONNECTING:
@@ -826,7 +851,7 @@ static const char *state_of(trial_t now, const char *name)
     case TRIAL_FAILED:
         return "no connection, try again";
     default:
-        return name;
+        return idle;
     }
 }
 
@@ -861,16 +886,24 @@ bool board_setup_portal(const board_setup_t *setup, const char *name, board_setu
     scanned_at    = 0;
     asked         = (board_setup_asked_t){0};
     up            = (up_t){0};
+    /* a phone may be on the program's access point already */
+    stations_changed = true;
     if (board_setup_failed("esp_wifi_get_config", esp_wifi_get_config(WIFI_IF_STA, &kept))) memset(&kept, 0, sizeof(kept));
     snprintf(kept_ssid, sizeof(kept_ssid), "%.*s", SSID_MOST, (const char *)kept.sta.ssid);
 
-    opened          = xTaskGetTickCount();
-    const bool runs = start(name, setup->pop);
+    /*
+     * The screen: the QR code that joins the access point, and once a phone is on it the code of the page, for a phone
+     * that does not open the page by itself; the code of the network again when the last phone has left.
+     */
+    const char *title = why == BOARD_SETUP_PORTAL_SETTINGS ? "Settings: scan with the camera" : "Wi-Fi: scan with the camera";
+    opened            = xTaskGetTickCount();
+    const bool runs   = start(name, setup->pop);
     if (runs) {
         ESP_LOGI(TAG, "Wi-Fi setup on the access point %s: the page is %s", name, url);
         ESP_LOGD(TAG, "the password of the access point: %s", setup->pop);
-        board_setup_show(setup, why == BOARD_SETUP_PORTAL_SETTINGS ? "Settings: scan with the camera" : "Wi-Fi: scan with the camera", qr, name);
+        board_setup_show(setup, title, qr, name);
     }
+    bool joined_shown = false;
     for (trial_t shown = TRIAL_NONE; runs && !done;) {
         settle(false);
         hold();
@@ -880,7 +913,14 @@ bool board_setup_portal(const board_setup_t *setup, const char *name, board_setu
         const bool       kept_now = kept_new;
         const TickType_t at       = kept_at;
         release();
-        if (now != shown) board_setup_screen_state(setup->screen, state_of(now, name));
+        const bool joined = stations_on(joined_shown);
+        if (joined != joined_shown) {
+            if (joined) board_setup_show(setup, "Open the page", url, state_of(now, url));
+            else board_setup_show(setup, title, qr, state_of(now, name));
+            joined_shown = joined;
+        } else if (now != shown) {
+            board_setup_screen_state(setup->screen, state_of(now, joined ? url : name));
+        }
         /* the wait starts anew when a trial ends, so the browser that has waited for it still sees the outcome */
         if (shown == TRIAL_CONNECTING && now != TRIAL_CONNECTING) opened = xTaskGetTickCount();
         shown = now;

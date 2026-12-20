@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """The texts of the portal on the computer: python3 test_portal.py. Needs a C compiler; gcc's sanitizers are on."""
 
+import re
 import struct
 import subprocess
 import tempfile
@@ -23,32 +24,65 @@ class Page(HTMLParser):
 
     def __init__(self, text):
         super().__init__()
-        self.inputs, self.links, self.paragraphs, self._p = [], [], [], None
+        self.inputs, self.links, self.paragraphs, self.rows, self.styles, self.fieldsets = [], [], [], [], [], []
+        self._p = self._row = self._span = self._style = None
         self.feed(text)
 
     def handle_starttag(self, tag, pairs):
         attrs = dict(pairs)
         if tag == "input":
             self.inputs.append(attrs)
+            if self._row is not None:
+                self._row["radio"] = attrs
         elif tag == "a":
             self.links.append(attrs["href"])
         elif tag == "p":
             self._p = ""
+        elif tag == "fieldset":
+            self.fieldsets.append(attrs)
+        elif tag == "style":
+            self._style = ""
+        elif tag == "label" and attrs.get("class") == "net":
+            self._row = {"ssid": "", "lit": 0, "bars": 0, "signal": None, "lock": "", "lock_label": None}
+        elif tag == "span" and self._row is not None:
+            self._span = attrs.get("class")
+            if self._span == "bars":
+                self._row["signal"] = (attrs.get("title"), attrs.get("aria-label"))
+            elif self._span == "lock":
+                self._row["lock_label"] = attrs.get("aria-label")
+        elif tag == "i" and self._row is not None:
+            self._row["bars"] += 1
+            self._row["lit"] += attrs.get("class") == "on"
 
     def handle_data(self, data):
         if self._p is not None:
             self._p += data
+        if self._style is not None:
+            self._style += data
+        if self._row is not None and self._span in ("ssid", "lock"):
+            self._row[self._span] += data
 
     def handle_endtag(self, tag):
         if tag == "p":
             self.paragraphs.append(self._p)
             self._p = None
+        elif tag == "style":
+            self.styles.append(self._style)
+            self._style = None
+        elif tag == "span":
+            self._span = None
+        elif tag == "label" and self._row is not None:
+            self.rows.append(self._row)
+            self._row = None
 
     def radios(self):
         return [i for i in self.inputs if i.get("type") == "radio"]
 
     def field(self):
         return next(i for i in self.inputs if i.get("name") == "wifi_ssid" and i.get("type") != "radio")
+
+    def password(self):
+        return [i for i in self.inputs if i.get("name") == "wifi_password"]
 
 
 class PortalTest(unittest.TestCase):
@@ -155,15 +189,20 @@ class PortalTest(unittest.TestCase):
         page = Page(text)
         self.assertEqual([(r["name"], r["value"]) for r in page.radios()], [("wifi_ssid", '<x&"y>'), ("wifi_ssid", "plain")])
         self.assertEqual([r for r in page.radios() if "checked" in r], [])
-        self.assertIn("&lt;x&amp;&quot;y&gt; (open)</label>", text)
-        self.assertNotIn("plain (open)", text)
+        self.assertEqual([(r["ssid"], r["radio"]["value"]) for r in page.rows], [('<x&"y>', '<x&"y>'), ("plain", "plain")])
         field = page.field()
         self.assertEqual(field["value"], "a&b")
         self.assertEqual(field["maxlength"], "32")
-        password = [i for i in page.inputs if i.get("name") == "wifi_password"]
-        self.assertEqual([(i["type"], i["maxlength"]) for i in password], [("password", "64")])
+        self.assertEqual((field["autocapitalize"], field["autocorrect"], field["spellcheck"]), ("none", "off", "false"))
+        password = page.password()
+        self.assertEqual([(i["type"], i["maxlength"], i["autocomplete"]) for i in password], [("password", "64", "current-password")])
         self.assertEqual(page.paragraphs, ["Look for networks again"])
         self.assertEqual(page.links, ["/"])
+
+    def test_network_send_link_at_the_top(self):
+        text = self.run_it("send", "-", "-", "A:-40")
+        self.assertLess(text.index('href="/"'), text.index('type="radio"'))
+        self.assertLess(text.index("</legend>"), text.index('href="/"'))
 
     def test_network_send_checks_the_current(self):
         page = Page(self.run_it("send", "plain", "-", "A:-40:open", "plain:-60"))
@@ -178,10 +217,36 @@ class PortalTest(unittest.TestCase):
         page = Page(self.run_it("send", "-", "-"))
         self.assertEqual(page.radios(), [])
         self.assertEqual(page.field()["value"], "")
+        self.assertEqual(page.paragraphs, ["Look for networks again", "No networks found."])
+        self.assertEqual(page.links, ["/"])
 
     def test_network_send_problem(self):
         page = Page(self.run_it("send", "-", "Could not <join>", "A:-40"))
-        self.assertEqual(page.paragraphs, ["Could not <join>", "Look for networks again"])
+        self.assertEqual(page.paragraphs, ["Look for networks again", "Could not <join>"])
+
+    def test_network_send_bars(self):
+        signals = [-30, -55, -56, -65, -66, -75, -76, -95]
+        page = Page(self.run_it("send", "-", "-", *(f"n{i}:{rssi}" for i, rssi in enumerate(signals))))
+        self.assertEqual([(r["lit"], r["bars"]) for r in page.rows], [(n, 4) for n in (4, 4, 3, 3, 2, 2, 1, 1)])
+        self.assertEqual([r["signal"] for r in page.rows], [(f"{rssi} dBm", f"{rssi} dBm") for rssi in signals])
+
+    def test_network_send_lock(self):
+        page = Page(self.run_it("send", "-", "-", "A:-40:open", "B:-50"))
+        self.assertEqual([(r["ssid"], r["lock"], r["lock_label"]) for r in page.rows],
+                         [("A", "open", None), ("B", "\U0001F512", "secured")])
+
+    def test_network_send_style_is_scoped(self):
+        page = Page(self.run_it("send", "-", "-", "A:-40"))
+        self.assertEqual(page.fieldsets, [{"class": "board-setup-wifi"}])
+        self.assertEqual(len(page.styles), 1)
+        style = page.styles[0]
+        self.assertNotIn("!important", style)
+        rules = re.findall(r"([^{}]+)\{[^{}]*\}", style)
+        self.assertEqual(len(rules), style.count("{"))
+        self.assertGreater(len(rules), 0)
+        for rule in rules:
+            for selector in rule.split(","):
+                self.assertRegex(selector.strip(), r"^\.board-setup-wifi(?![\w-])")
 
     def unchanged(self, current, ssid, password):
         return self.run_it("unchanged", current, ssid, password).strip()
