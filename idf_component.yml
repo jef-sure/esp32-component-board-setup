@@ -1,14 +1,15 @@
 version: "0.0.2"
-description: "Wi-Fi from a phone, the time from the network and a page of settings made from an HTML form, for a program of ESP-IDF"
+description: "Wi-Fi from a phone, over BLE or on an access point of the device with a captive portal, the time from the network and a page of settings made from an HTML form, for a program of ESP-IDF"
 url: https://github.com/jef-sure/esp32-component-board-setup
 repository: https://github.com/jef-sure/esp32-component-board-setup.git
 documentation: https://github.com/jef-sure/esp32-component-board-setup/blob/main/README.md
 issues: https://github.com/jef-sure/esp32-component-board-setup/issues
 license: MIT
 
-# chips with Wi-Fi and BLE of their own, and the computer
+# chips with Wi-Fi of their own, and the computer
 targets:
   - esp32
+  - esp32s2
   - esp32s3
   - esp32c2
   - esp32c3
@@ -21,6 +22,8 @@ tags:
   - wifi
   - provisioning
   - ble
+  - softap
+  - captive-portal
   - sntp
   - dgx
 
@@ -38,6 +41,7 @@ dependencies:
     version: "^1.4.0"
     rules:
       - if: "target != linux"
+      - if: "$CONFIG{BOARD_SETUP_BY_AP} == False"  # the setup over BLE only; BOARD_SETUP_BY_AP is in the configuration of every chip
 
 files:
   # only what is listed goes into the archive

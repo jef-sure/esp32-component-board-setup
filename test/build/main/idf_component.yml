@@ -1,0 +1,4 @@
+## The component is taken by its directory (EXTRA_COMPONENT_DIRS in ../CMakeLists.txt); its own manifest brings what it needs.
+dependencies:
+  idf:
+    version: ">=5.5"

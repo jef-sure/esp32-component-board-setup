@@ -2,6 +2,8 @@
 /.cache/
 /build/
 build*/
+# the project that checks the builds; its own build directories stay out
+!/test/build/
 managed_components/
 dependencies.lock*
 sdkconfig

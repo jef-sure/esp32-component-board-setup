@@ -1,0 +1,3 @@
+# the program with Bluetooth is larger than the app partition of the default table
+CONFIG_PARTITION_TABLE_SINGLE_APP_LARGE=y
+CONFIG_BT_NIMBLE_ENABLED=y

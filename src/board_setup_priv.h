@@ -1,5 +1,6 @@
 #pragma once
 
+#include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
@@ -32,6 +33,21 @@ void board_setup_form_erase(const board_setup_form_t *form);
  * setup does not start, or no phone has come in wait_ms (0: without a limit). Wi-Fi is initialized and not started.
  */
 bool board_setup_phone(const board_setup_t *setup, const char *name, uint32_t wait_ms);
+
+/* What the portal is for: the first network, or the settings when the network kept is not reached. */
+typedef enum {
+    BOARD_SETUP_PORTAL_NETWORK,
+    BOARD_SETUP_PORTAL_SETTINGS,
+} board_setup_portal_t;
+
+/*
+ * The access point of the device as the name, its password the proof of possession, with the page of the form and a
+ * section to choose the network on it; a browser that joins is sent to the page. Wi-Fi is initialized as a station, and
+ * may be started; nothing else connects the station meanwhile. Returns true when the page has given its outcome: a new
+ * network connected and kept, the form kept, or a command done, and the device is to restart; false when the portal does
+ * not start, or nobody has opened the page in wait_ms (0: without a limit). All it has started is stopped before it returns.
+ */
+bool board_setup_portal(const board_setup_t *setup, const char *name, board_setup_portal_t why, uint32_t wait_ms);
 
 /* The page of settings, on a network connected; returns when it is done or nobody has come. */
 void board_setup_page(const board_setup_t *setup, const char *host_name);

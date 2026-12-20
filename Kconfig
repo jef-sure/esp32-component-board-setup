@@ -1,8 +1,25 @@
 menu "Board setup"
 
+choice BOARD_SETUP_WAY
+    prompt "Setup of the network"
+    default BOARD_SETUP_BY_BLE if SOC_BLE_SUPPORTED
+    default BOARD_SETUP_BY_AP
+    help
+        How the device is given its network: from the application ESP BLE Provisioning, or in a browser on an
+        access point of the device, whose page opens by itself. Bluetooth is built in only with the first.
+
+config BOARD_SETUP_BY_BLE
+    bool "The application ESP BLE Provisioning over BLE"
+    depends on SOC_BLE_SUPPORTED
+
+config BOARD_SETUP_BY_AP
+    bool "A browser on an access point of the device"
+
+endchoice
+
 config BOARD_SETUP_BLE
     bool
-    default y if SOC_BLE_SUPPORTED
+    default y if BOARD_SETUP_BY_BLE
     select BT_ENABLED
     select ESP_PROTOCOMM_SUPPORT_SECURITY_VERSION_1
 

@@ -4,7 +4,6 @@
 #include <string.h>
 #include <time.h>
 
-#include "esp_bt.h"
 #include "esp_event.h"
 #include "esp_log.h"
 #include "esp_mac.h"
@@ -16,6 +15,10 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "mdns.h"
+#include "sdkconfig.h"
+#if CONFIG_BOARD_SETUP_BLE
+#include "esp_bt.h"
+#endif
 
 #include "board_setup_form_priv.h"
 #include "board_setup_priv.h"
@@ -91,8 +94,10 @@ static bool wifi_ready(const char *host_name)
 
 static bool station_start(wifi_config_t *config, const char *host_name, const char *ntp)
 {
+#if CONFIG_BOARD_SETUP_BLE
     /* Bluetooth is for the setup only: its memory goes to the heap until the next restart */
     esp_bt_mem_release(ESP_BT_MODE_BTDM);
+#endif
 
     const esp_timer_create_args_t timer = {.callback = reconnect, .name = "board_setup"};
     if (board_setup_failed("esp_timer_create", esp_timer_create(&timer, &reconnect_timer))) return false;
@@ -190,7 +195,12 @@ static void phone_boot(const board_setup_t *setup, const wifi_config_t *config, 
     const bool kept  = config->sta.ssid[0];
     const bool waits = !kept && !setup->without_network;
     if (kept && !board_setup_aside_put(&config->sta, sizeof(config->sta))) esp_restart();
+#if CONFIG_BOARD_SETUP_BLE
     const bool accepted = board_setup_phone(setup, name, waits ? 0 : PHONE_MS);
+#else
+    (void)name;
+    const bool accepted = false;
+#endif
     if (kept) take_back(!accepted);
     if (accepted) {
         ESP_LOGI(TAG, "the network is kept: restart");
