@@ -1,5 +1,26 @@
 # Changes
 
+## 0.1.0 - 2026-12-20
+
+- The setup on an access point of the device, chosen at build time instead of BLE: `CONFIG_BOARD_SETUP_BY_AP`, the
+  default on chips without BLE. The access point `<name>-XXYYZZ` uses WPA2 with `pop` as its password, which must then
+  have 8 to 63 characters; its QR code is read by the phone's camera. The device answers every DNS question with its own
+  address and redirects the internet checks of Android, Apple and Windows, so the page opens by itself. On it are the
+  network, chosen from those around or typed, and its password, above the form of the program. A network is tried with
+  the access point up and kept only when it connects; the network the device has, with the password left empty, is not
+  tried, and the form is saved. With the access point the firmware has no Bluetooth and no network_provisioning.
+- `board_setup_settings()` on the access point: when the network is not reached in a minute, the same page comes up on
+  the access point, for 5 minutes after it was last opened.
+- ESP32-S2 is served, set up on the access point.
+- `wifi_ssid` and `wifi_password` are reserved names of the form, as `cancel`, `clear_wifi` and `clear_all` are, with
+  either way of the setup: a page with such a field, which built before, now stops the build.
+- The Tcl commands `board_setup` with `CONFIG_DGX_ENABLE_TCL` (DGX 0.12.21 or later): `connected`, `has_time`,
+  `settings`, and `get` and `put` of the form as a dictionary. `put` works as `settings_put()`.
+- Built with ESP-IDF 6.1 for ESP32-S3 over BLE and on the access point, for ESP32, S2, C3 and C6 on the access point,
+  for S3 with Tcl, and for the computer with Tcl, where the commands are tested (`test/tcl`); with 5.5.5 for ESP32, S3
+  and C3 over BLE and on the access point. The form and the texts of the portal (the DNS answer, the QR code, the
+  network section of the page) are tested on the computer (`test/host`).
+
 ## 0.0.2 - 2026-11-29
 
 - The page of settings. `board_setup_form(settings.html)` in CMake makes a structure, its record in NVS and the page
