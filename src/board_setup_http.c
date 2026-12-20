@@ -135,7 +135,6 @@ static esp_err_t answer(httpd_req_t *req, const board_setup_form_t *form, char *
         httpd_resp_set_status(req, "400 Bad Request");
         return board_setup_http_text(req, "Not saved", "", "Nothing is saved. Go back and correct the field: ", bad->name);
     }
-    board_setup_form_tidy(form, after);
     esp_err_t tried;
     /* the network that is forgotten is not tried; the values tried with a network meet saved() when it connects */
     if (try_network && !commands.clear_wifi && try_network(req, &commands, after, &tried)) return tried;

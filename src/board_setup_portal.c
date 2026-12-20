@@ -53,6 +53,8 @@ static const char *TAG = "board_setup";
 #define DNS_STOP_MS 2000
 /* the mark of a trial waits so long for a place in the queue of the events */
 #define MARK_MS 1000
+/* the waiting task waits so long for the server to keep the values of a network connected */
+#define KEEP_MS 5000
 
 ESP_EVENT_DEFINE_BASE(BOARD_SETUP_PORTAL_EVENT);
 enum { PORTAL_EVENT_TRIAL = 0 }; /* a trial has started; its data is its number */
@@ -106,6 +108,10 @@ static TickType_t                tried_at, scanned_at;
 static void                     *held;      /* the values sent with the network tried, which are kept when it connects */
 static bool                      holds, tried_any, kept_new, kept_form;
 static TickType_t                kept_at;
+/* The server, while it runs; the work of keeping the values goes to its task. */
+static httpd_handle_t            serving;
+static SemaphoreHandle_t         kept_by_server;
+static volatile bool             keep_queued;
 /* Of the server; the waiting task reads it once the server has stopped. */
 static board_setup_asked_t       asked;
 static char                      url[URL_SIZE];
@@ -234,9 +240,10 @@ static void on_event(void *arg, esp_event_base_t base, int32_t id, void *data)
         take();
         /*
          * A trial of the same name before this one may still have its failure in the queue of the events: only those
-         * after the mark of this trial count. The loop of the events delivers in order, and the mark is posted right
-         * after the station is told to connect, so an event of an earlier trial is ahead of it and each of this one
-         * behind it. An address got needs no mark: the station has the network tried, whichever trial asked for it.
+         * after the mark of this trial count. The default loop delivers the events in the order they were posted, so
+         * an event posted before the mark, which is posted after the station has been told to connect, is delivered
+         * before it; a failure of this trial can only be posted after esp_wifi_connect(). An address got needs no mark:
+         * the station has the network tried, whichever trial asked for it.
          */
         if (why && trial_heard && of_tried(event->ssid, event->ssid_len)) {
             trial   = TRIAL_FAILED;
@@ -297,9 +304,9 @@ static bool keep_held(void)
 
 /*
  * The trial ends whatever the browser does: a network tried too long has no connection, and one connected is kept in
- * flash with the values sent with it. Called by the waiting task and by the pages.
+ * flash with the values sent with it, in the task that calls it.
  */
-static void settle(void)
+static void settle_here(void)
 {
     hold();
     take();
@@ -328,6 +335,41 @@ static void settle(void)
         }
     }
     release();
+}
+
+static void keep_work(void *arg)
+{
+    (void)arg;
+    settle_here();
+    keep_queued = false;
+    xSemaphoreGive(kept_by_server);
+}
+
+/*
+ * settle_here() for the pages, which run in the task of the server, and for the waiting task. The values of a network
+ * connected meet settings_saved() of the program, whose functions run in the task of the server with its stack, so the
+ * waiting task hands that work to the server and waits for it; it does the work itself only when the server takes none.
+ */
+static void settle(bool in_server)
+{
+    hold();
+    take();
+    const bool keeps = trial == TRIAL_CONNECTED && !kept_new;
+    give();
+    release();
+    if (in_server || !keeps) {
+        settle_here();
+        return;
+    }
+    if (keep_queued) return; /* the server has it to do */
+    keep_queued = true;
+    if (board_setup_failed("httpd_queue_work", httpd_queue_work(serving, keep_work, NULL))) {
+        keep_queued = false;
+        ESP_LOGW(TAG, "the server takes no work: the settings are kept in the waiting task");
+        settle_here();
+        return;
+    }
+    if (xSemaphoreTake(kept_by_server, pdMS_TO_TICKS(KEEP_MS)) != pdTRUE) ESP_LOGW(TAG, "the server has not kept the settings yet");
 }
 
 /* Whether a network is tried, or kept: the browser is shown that, not the form. */
@@ -382,7 +424,7 @@ static esp_err_t send_page(httpd_req_t *req, const char *problem_now)
 static esp_err_t on_get(httpd_req_t *req)
 {
     opened = xTaskGetTickCount();
-    settle();
+    settle(true);
     if (trial_open()) return board_setup_http_redirect(req, "303 See Other", "/connecting");
     scan();
     return send_page(req, NULL);
@@ -424,7 +466,6 @@ static void try_held(const char *ssid, const char *password, const void *values)
     const uint32_t number = ++trial_number;
     give();
     if (why) return;
-    ESP_LOGI(TAG, "connecting to \"%s\"", tried);
     if (board_setup_failed("esp_event_post", esp_event_post(BOARD_SETUP_PORTAL_EVENT, PORTAL_EVENT_TRIAL, &number, sizeof(number),
                                                             pdMS_TO_TICKS(MARK_MS)))) {
         /* without the mark every failure of the name counts, as an older one may */
@@ -432,6 +473,7 @@ static void try_held(const char *ssid, const char *password, const void *values)
         trial_heard = true;
         give();
     }
+    ESP_LOGI(TAG, "connecting to \"%s\"", tried);
 }
 
 /*
@@ -449,7 +491,12 @@ static bool try_network(httpd_req_t *req, const board_setup_commands_t *commands
     take();
     /* a network kept ends the portal, and a form without a network leaves the one tried to its outcome */
     const bool ends = kept_new || (choice == BOARD_SETUP_NETWORK_NONE && trial == TRIAL_CONNECTING);
-    if (!ends && choice == BOARD_SETUP_NETWORK_NONE) tried[0] = 0; /* the values held name no network */
+    if (!ends && choice == BOARD_SETUP_NETWORK_NONE) {
+        /* the values held name no network, and the failure of a network tried before is no longer theirs */
+        tried[0] = 0;
+        trial    = TRIAL_NONE;
+        problem  = NULL;
+    }
     give();
     if (!ends && choice == BOARD_SETUP_NETWORK_TRY) try_held(ssid, password, values);
     if (!ends && choice == BOARD_SETUP_NETWORK_NONE) {
@@ -471,7 +518,7 @@ static esp_err_t on_post(httpd_req_t *req)
 static esp_err_t on_connecting(httpd_req_t *req)
 {
     opened = xTaskGetTickCount();
-    settle();
+    settle(true);
     hold();
     take();
     const trial_t now = trial;
@@ -504,20 +551,26 @@ static esp_err_t on_favicon(httpd_req_t *req)
 }
 
 /*
- * Any other address goes to the page, the checks of the systems among them: /generate_204 and /gen_204 of Android,
- * /hotspot-detect.html and /library/test/success.html of Apple, /connecttest.txt and /ncsi.txt of Windows. An answer that
- * is not the one they expect tells them that the network has a portal; Apple wants a body with it. So do another method
- * at a known address, and an address or headers too long for the server: the request was not read to its end then, and
- * the connection is closed after the answer.
+ * A GET of any other address goes to the page, the checks of the systems among them: /generate_204 and /gen_204 of
+ * Android, /hotspot-detect.html and /library/test/success.html of Apple, /connecttest.txt and /ncsi.txt of Windows. An
+ * answer that is not the one they expect tells them that the network has a portal; Apple wants a body with it. So does a
+ * POST to an unknown address, and a GET whose address or headers are too long for the server: the request was not read
+ * to its end then, and the connection is closed after the answer. Any other method, such as HEAD, gets the plain error
+ * (405 at a known address), so nothing is sent round and round.
  */
 static esp_err_t on_missing(httpd_req_t *req, httpd_err_code_t code)
 {
+    const bool keeps = code == HTTPD_404_NOT_FOUND || code == HTTPD_405_METHOD_NOT_ALLOWED;
+    if (req->method != HTTP_GET && !(req->method == HTTP_POST && code == HTTPD_404_NOT_FOUND)) {
+        httpd_resp_send_err(req, code, NULL);
+        return ESP_FAIL;
+    }
     httpd_resp_set_status(req, "302 Found");
     httpd_resp_set_hdr(req, "Location", url);
     httpd_resp_set_hdr(req, "Cache-Control", "no-store");
     httpd_resp_set_type(req, "text/plain");
     const esp_err_t err = httpd_resp_sendstr(req, url);
-    return code == HTTPD_404_NOT_FOUND || code == HTTPD_405_METHOD_NOT_ALLOWED ? err : ESP_FAIL;
+    return keeps ? err : ESP_FAIL;
 }
 
 static httpd_handle_t serve(void)
@@ -623,7 +676,7 @@ typedef struct {
     bool                 ap_made, handlers, mode_set, wifi_started;
     wifi_mode_t          mode;
     httpd_handle_t       server;
-    bool                 dhcp_set, dhcp_ran;
+    bool                 dhcp_set, dhcp_stopped;
     dhcps_offer_t        dns_offered;
     esp_netif_dns_info_t dns_before;
 } up_t;
@@ -635,11 +688,14 @@ static void dhcp_options(esp_netif_t *ap, const esp_netif_ip_info_t *info)
     dhcps_offer_t        offer = OFFER_DNS;
     esp_netif_dns_info_t dns   = {.ip.type = ESP_IPADDR_TYPE_V4, .ip.u_addr.ip4 = info->ip};
     if (!up.ap_made) {
-        /* the program's access point gets its options back; ESP-IDF tells whether the DNS is offered only while it runs */
+        /*
+         * the program's access point gets its options back; ESP-IDF tells whether the DNS is offered unless its DHCP
+         * server is stopped. One that is not stopped, waiting to start (INIT) too, is started again after.
+         */
         esp_netif_dhcp_status_t status  = ESP_NETIF_DHCP_INIT;
         uint8_t                 offered = 0;
-        up.dhcp_ran = esp_netif_dhcps_get_status(ap, &status) == ESP_OK && status == ESP_NETIF_DHCP_STARTED;
-        if (up.dhcp_ran) esp_netif_dhcps_option(ap, ESP_NETIF_OP_GET, ESP_NETIF_DOMAIN_NAME_SERVER, &offered, sizeof(offered));
+        up.dhcp_stopped = esp_netif_dhcps_get_status(ap, &status) == ESP_OK && status == ESP_NETIF_DHCP_STOPPED;
+        if (!up.dhcp_stopped) esp_netif_dhcps_option(ap, ESP_NETIF_OP_GET, ESP_NETIF_DOMAIN_NAME_SERVER, &offered, sizeof(offered));
         up.dns_offered = offered ? OFFER_DNS : 0;
         if (esp_netif_get_dns_info(ap, ESP_NETIF_DNS_MAIN, &up.dns_before) != ESP_OK) memset(&up.dns_before, 0, sizeof(up.dns_before));
         up.dhcp_set = true;
@@ -667,12 +723,14 @@ static void dhcp_restore(esp_netif_t *ap)
         board_setup_failed("esp_netif_set_dns_info", esp_netif_set_dns_info(ap, ESP_NETIF_DNS_MAIN, &up.dns_before));
     board_setup_failed("esp_netif_dhcps_option", esp_netif_dhcps_option(ap, ESP_NETIF_OP_SET, ESP_NETIF_CAPTIVEPORTAL_URI, (char *)unrestricted,
                                                                         sizeof(unrestricted) - 1));
-    if (up.dhcp_ran) board_setup_failed("esp_netif_dhcps_start", esp_netif_dhcps_start(ap));
+    /* on an interface that is down the server is left waiting to start, as ESP-IDF leaves it */
+    if (!up.dhcp_stopped) board_setup_failed("esp_netif_dhcps_start", esp_netif_dhcps_start(ap));
 }
 
 static void stop(void)
 {
     if (up.server) httpd_stop(up.server);
+    serving = NULL;
     dns_stop();
     esp_wifi_scan_stop();
     if (up.handlers) {
@@ -692,7 +750,8 @@ static void stop(void)
     held = NULL;
     vSemaphoreDelete(lock);
     vSemaphoreDelete(control);
-    lock = control = NULL;
+    vSemaphoreDelete(kept_by_server);
+    lock = control = kept_by_server = NULL;
 }
 
 /* The access point and all on it; false when something does not start, and the log says what. */
@@ -745,6 +804,7 @@ static bool start(const char *name, const char *pop)
     }
     scan();
     up.server = serve();
+    serving   = up.server;
     return up.server != NULL;
 }
 
@@ -771,22 +831,25 @@ bool board_setup_portal(const board_setup_t *setup, const char *name, board_setu
         return false;
     }
     form = setup->form ? setup->form : &own_form;
-    lock    = xSemaphoreCreateMutex();
-    control = xSemaphoreCreateMutex();
-    held    = malloc(form->size);
-    if (!lock || !control || !held) {
+    lock           = xSemaphoreCreateMutex();
+    control        = xSemaphoreCreateMutex();
+    kept_by_server = xSemaphoreCreateBinary();
+    held           = malloc(form->size);
+    if (!lock || !control || !kept_by_server || !held) {
         ESP_LOGE(TAG, "the portal: no memory");
         if (lock) vSemaphoreDelete(lock);
         if (control) vSemaphoreDelete(control);
+        if (kept_by_server) vSemaphoreDelete(kept_by_server);
         free(held);
-        lock = control = held = NULL;
+        lock = control = kept_by_server = NULL;
+        held = NULL;
         return false;
     }
     trial        = TRIAL_NONE;
     trial_heard  = false;
     problem      = NULL;
     tried[0]     = 0;
-    scanning = holds = tried_any = kept_new = kept_form = done = false;
+    scanning = holds = tried_any = kept_new = kept_form = done = keep_queued = false;
     network_count = 0;
     scanned_at    = 0;
     asked         = (board_setup_asked_t){0};
@@ -802,7 +865,7 @@ bool board_setup_portal(const board_setup_t *setup, const char *name, board_setu
         board_setup_show(setup, why == BOARD_SETUP_PORTAL_SETTINGS ? "Settings: scan with the camera" : "Wi-Fi: scan with the camera", qr, name);
     }
     for (trial_t shown = TRIAL_NONE; runs && !done;) {
-        settle();
+        settle(false);
         hold();
         take();
         const trial_t now = trial;

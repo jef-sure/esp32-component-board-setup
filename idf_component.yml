@@ -37,8 +37,8 @@ dependencies:
     version: "^1.4.0"
     rules:
       - if: "target != linux"
-  # with either way of the setup, as a requirement is: only the build over BLE links it. A rule by the way would make
-  # ESP-IDF 5.5 warn at each configuration, as the first pass of the component manager has no sdkconfig yet.
+  # fetched for both ways of the setup; linked only in the build over BLE. A rule by the way of the setup would make
+  # ESP-IDF 5.5 warn at each configuration: the first pass of the component manager has no sdkconfig yet.
   espressif/network_provisioning:
     version: "^1.4.0"
     rules:

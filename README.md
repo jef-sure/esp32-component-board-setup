@@ -153,7 +153,8 @@ void settings_saved(const settings_t *before, settings_t *after);          /* <f
 `settings_saved()` cannot refuse a form; it may change `after`, and then a number or a choice out of its limits takes
 its start value. It is called for the page only, not for `settings_put()`. On the access point a form sent with another
 network is not saved until that network connects, so `settings_saved()` is called once, then, and not for a network
-that fails.
+that fails. For the page `settings_saved()`, `settings_options_x()` and `settings_text_x()` run in the task of the HTTP
+server, whose stack has 6 KB; `put` of Tcl calls `settings_options_x()` in the task of the script.
 
 `board_setup_settings()`, called by a button or a widget, restarts the device into the settings. `board_setup_start()`
 does not return in that boot: the device connects to its network and serves the page there, with its address on the
@@ -259,7 +260,7 @@ CONFIG_LWIP_MAX_SOCKETS=16
 CONFIG_PARTITION_TABLE_SINGLE_APP_LARGE=y
 ```
 
-With ESP-IDF 6.1 the test program of `test/build` on the access point takes 899 KB on ESP32-S2, 929 KB on S3, 996 KB on
+With ESP-IDF 6.1 the test program of `test/build` on the access point takes 899 KB on ESP32-S2, 930 KB on S3, 996 KB on
 C3 and 1090 KB on C6. The 1024 KB of the default table leave a program little room on the first three; ESP32-C6 needs
 the large table.
 

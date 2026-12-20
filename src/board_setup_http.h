@@ -33,9 +33,9 @@ typedef struct {
 typedef bool (*board_setup_http_try_t)(httpd_req_t *req, const board_setup_commands_t *commands, const void *values, esp_err_t *err);
 
 /*
- * Takes a form sent: cancel, clear_all and a field that cannot be taken are answered at once; then the values are
- * tidied, and given to try_network when it is not NULL; else the form's saved() sees them, and they are kept, and the
- * browser is sent to the page of the outcome.
+ * Takes a form sent: cancel, clear_all and a field that cannot be taken are answered at once; then the values are given
+ * to try_network when it is not NULL; else the form's saved() sees them, they are tidied and kept, and the browser is
+ * sent to the page of the outcome.
  * extra: the bytes the form may have besides its fields.
  */
 esp_err_t board_setup_http_post(httpd_req_t *req, const board_setup_form_t *form, size_t extra, board_setup_http_try_t try_network,
