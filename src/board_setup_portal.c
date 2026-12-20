@@ -332,7 +332,14 @@ static void settle_here(bool may_keep)
     give();
     if (expires) esp_wifi_disconnect();
     if (may_keep && now == TRIAL_CONNECTED && !kept_new) {
+        /*
+         * The driver writes its flash only for a config that differs from the one it has, and it has this one in RAM
+         * since the trial: a config that differs in the listen interval alone goes first, then this one.
+         */
+        wifi_config_t other       = trying;
+        other.sta.listen_interval = trying.sta.listen_interval == 1 ? 2 : 1;
         if (board_setup_failed("esp_wifi_set_storage", esp_wifi_set_storage(WIFI_STORAGE_FLASH)) ||
+            board_setup_failed("esp_wifi_set_config", esp_wifi_set_config(WIFI_IF_STA, &other)) ||
             board_setup_failed("esp_wifi_set_config", esp_wifi_set_config(WIFI_IF_STA, &trying))) {
             esp_wifi_set_storage(WIFI_STORAGE_RAM);
             esp_wifi_disconnect();
