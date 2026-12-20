@@ -38,8 +38,6 @@ The way the phone gives the network is chosen at build time:
 The device keeps the network, restarts and runs the program: connected in the background, its clock set from a time
 server. The access point or Bluetooth works only during the setup, so the program has its memory.
 
-CHANGES.md tells, for each version, the chips and the versions of ESP-IDF it was built for and what it was tried on.
-
 ## Use
 
 ```yaml
