@@ -4,11 +4,15 @@
 
 - The setup on an access point of the device, chosen at build time instead of BLE: `CONFIG_BOARD_SETUP_BY_AP`, the
   default on chips without BLE. The access point `<name>-XXYYZZ` uses WPA2 with `pop` as its password, which must then
-  have 8 to 63 characters; its QR code is read by the phone's camera. The device answers every DNS question with its own
+  be 8 to 63 bytes long; its QR code is read by the phone's camera. The device answers every DNS question with its own
   address and redirects the internet checks of Android, Apple and Windows, so the page opens by itself. On it are the
-  network, chosen from those around or typed, and its password, above the form of the program. A network is tried with
-  the access point up and kept only when it connects; the network the device has, with the password left empty, is not
-  tried, and the form is saved. With the access point the firmware has no Bluetooth and no network_provisioning.
+  networks around as radio buttons, a field for one not in the list, such as a hidden one, and the password, above the
+  form of the program. A network is tried with the access point up and kept only when it connects; the network the
+  device has, with the password left empty, is not tried, and the form is saved. On the first setup a form with no
+  network chosen is not saved: the page asks to choose one. With the access point the firmware has no Bluetooth and no
+  network_provisioning.
+- A program of 0.0.2 moved to the access point needs a `pop` of 8 to 63 bytes, or `board_setup_start()` returns false,
+  and `CONFIG_LWIP_MAX_SOCKETS=16` is recommended: the portal's sockets add up to 11, one more than ESP-IDF gives.
 - `board_setup_settings()` on the access point: when the network is not reached in a minute, the same page comes up on
   the access point, for 5 minutes after it was last opened.
 - ESP32-S2 is served, set up on the access point.
