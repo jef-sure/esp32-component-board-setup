@@ -8,21 +8,28 @@
   because Android takes the answer to its internet check only when the name it checks resolves to a public address. The
   device answers every DNS question with that address and redirects the internet checks of Android, Apple and Windows,
   so the page opens by itself; once a phone has joined, the display shows the QR code of the page `http://4.3.2.1/`
-  instead. On the page are the networks around as rows with the signal in bars and a lock, a field for one not in the
-  list, such as a hidden one, and the password, above the form of the program; the section is a fieldset of the class
-  `board-setup-wifi` with a style of its own, made for a phone. A network is tried with the access point up and kept
-  only when it connects; the network the device has, with the password left empty, is not tried, and the form is saved.
-  On the first setup a form with no network chosen is not saved: the page asks to choose one. With the access point the
-  firmware has no Bluetooth and no network_provisioning.
+  instead. On the page are the networks around as rows with the signal in bars and a lock, the network the device has
+  in a row of its own when the scan has not found it, a field for one not in the list, such as a hidden one, and the
+  password, above the form of the program; the section is a fieldset of the class `board-setup-wifi` with a style of
+  its own, made for a phone. A network is tried with the access point up and kept only when it connects; the network
+  the device has, with the password left empty, is not tried, and the form is saved. On the first setup a form with no
+  network chosen is not saved: the page asks to choose one. With the access point the firmware has no Bluetooth and no
+  network_provisioning.
 - A program of 0.0.2 moved to the access point needs a `pop` of 8 to 63 bytes, or `board_setup_start()` returns false,
-  and `CONFIG_LWIP_MAX_SOCKETS` of 16 or more, or the build stops: the portal's sockets add up to 11, one more than
-  ESP-IDF gives.
+  and `CONFIG_LWIP_MAX_SOCKETS` of 16 or more, or the build stops: the portal takes 11 sockets, and 16 leave the
+  program a few.
 - DGX 0.12.21 or a later 0.12 is needed, instead of 0.12.13.
 - `board_setup_settings()` on the access point: when the network is not reached in a minute, the same page comes up on
   the access point, for 5 minutes after it was last opened.
 - ESP32-S2 is served, set up on the access point.
 - `wifi_ssid` and `wifi_password` are reserved names of the form, as `cancel`, `clear_wifi` and `clear_all` are, with
-  either way of the setup: a page with such a field, which built before, now stops the build.
+  either way of the setup: a page with such a field, a hidden input or a button among them, which built before, now
+  stops the build. A command on an element that is not a checkbox or a submit button stops it too. The values of
+  hidden inputs and named buttons count in the longest form a browser may send.
+- The header made by `board_setup_form()` is public: the components that require the component of the page include
+  it too.
+- Over BLE the memory of Bluetooth goes to the heap when `board_setup_start()` returns false too, as it did when it
+  returned true.
 - The Tcl commands `board_setup` with `CONFIG_DGX_ENABLE_TCL`: `connected`, `has_time`, `settings`, and `get` and
   `put` of the form as a dictionary. `put` works as `settings_put()`.
 - Tried on a CYD (ESP32-2432S028, ESP32-D0WD-V3) with ESP-IDF 6.1 and a Samsung phone on Android 17: the phone opened
@@ -30,16 +37,17 @@
   joined; the networks around were listed with their signal and lock, and a form sent with no network chosen got the
   box "Choose a network." at the top of the section; a wrong password gave "Connecting to the network…", then the page
   again with the reason; the right one connected, the display said "connected, restarting…", the network was written to
-  flash, and the device came back in it with the time from the network. `board_setup_settings()`, which
-  the test program calls on its button BOOT, restarted the device into the page of settings in the home network, opened
-  by its QR code and by `http://<host_name>.local/`; a value changed there (the brightness, 80 to 60) went through
-  `settings_saved()` and was read back after the restart; "Forget the Wi-Fi network" sent there restarted the device into
-  the access point, and the page there came up with the command not chosen.
-- Built with ESP-IDF 6.1 for ESP32-S3 over BLE and on the access point, for ESP32, S2, C3 and C6 on the access point,
-  for S3 with Tcl, and for the computer with Tcl, where the commands are tested with a form and without one
-  (`test/tcl`); with 5.5.5 for ESP32, S3 and C3 over BLE and on the access point, and for S2 on the access point. The
-  form and the texts of the portal (the DNS answer, the QR code, the network section of the page) are tested on the
-  computer (`test/host`).
+  flash, and the device came back in it with the time from the network. `board_setup_settings()`, which the program on
+  the board calls on its button BOOT, restarted the device into the page of settings in the home network, opened by its
+  QR code and by `http://<host_name>.local/`; a value changed there (the brightness, 80 to 60) went through
+  `settings_saved()` and was read back after the restart; `clear_wifi` sent there restarted the device into the access
+  point, and its page came up with the checkbox `clear_wifi` cleared.
+- Built with ESP-IDF 6.1 for ESP32 and S3 over BLE and on the access point, for S2, C3 and C6 on the access point, for
+  S3 with Tcl both ways, and for the computer with Tcl, where the commands are tested with a form and without one
+  (`test/tcl`); with 5.5.5 for ESP32, S3 and C3 over BLE and on the access point, and for S2 on the access point. Over
+  BLE the test program for C5, C6 and C61 compiles with 6.1 but is larger than the 1500 KB app partition of the large
+  table. The form and the texts of the portal (the DNS answer, the QR code, the network section of the page) are tested
+  on the computer (`test/host`).
 
 ## 0.0.2 - 2026-11-29
 
