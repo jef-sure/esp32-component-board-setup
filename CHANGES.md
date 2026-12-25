@@ -1,5 +1,20 @@
 # Changes
 
+## 0.2.0 - 2026-12-25
+
+- DGX 0.13.0 or a later 0.13 is needed, instead of 0.12.21. The calls, the form, the page and the Tcl commands
+  `board_setup` are those of 0.1.0, and the settings and the network a device keeps are read as before. A program that
+  stays on DGX 0.12 stays on board-setup 0.1.
+- DGX 0.13 changes calls of its own, so a program moves its own code with this version: the constructors of displays
+  and buses take other arguments, names deprecated in 0.12 are gone, some calls return `esp_err_t` in place of `bool`,
+  which the compiler does not notice, and the Tcl commands that draw have new names, `dgx text draw` for `dgx text`
+  among them. What to write instead is in
+  [The API of DGX 1.0](https://github.com/jef-sure/esp32-component-dgx/blob/main/docs/changes-1.0-en.md) and, for Tcl,
+  in the [changes of DGX 0.13.0](https://github.com/jef-sure/esp32-component-dgx/blob/main/CHANGES.md).
+- Built with DGX 0.13.0 of the registry: with ESP-IDF 6.1 for ESP32 over BLE and on the access point, with Tcl and
+  without, for S3 with Tcl both ways, for S2, C3 and C6 on the access point, and for the computer with Tcl, where the
+  tests of the commands pass; with 5.5.5 for ESP32 on the access point and S3 over BLE. Not tried on a board.
+
 ## 0.1.0 - 2026-12-20
 
 - The setup on an access point of the device, chosen at build time instead of BLE: `CONFIG_BOARD_SETUP_BY_AP`, the

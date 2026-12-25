@@ -1,4 +1,4 @@
-version: "0.1.0"
+version: "0.2.0"
 description: "Wi-Fi from a phone, over BLE or on an access point of the device with a captive portal, the time from the network and a page of settings made from an HTML form, for a program of ESP-IDF"
 url: https://github.com/jef-sure/esp32-component-board-setup
 repository: https://github.com/jef-sure/esp32-component-board-setup.git
@@ -31,7 +31,7 @@ dependencies:
   idf:
     version: ">=5.5"
   jef-sure/dgx:
-    version: "^0.12.21"  # the display of the setup and the Tcl commands; below 0.13, whose calls may differ
+    version: "^0.13.0"  # the display of the setup and the Tcl commands; below 0.14, whose calls may differ
     require: public
   espressif/mdns:
     version: "^1.4.0"

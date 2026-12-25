@@ -43,7 +43,7 @@ The access point or Bluetooth works only during the setup, so the program has it
 ```yaml
 # main/idf_component.yml
 dependencies:
-  jef-sure/board-setup: "^0.1.0"
+  jef-sure/board-setup: "^0.2.0"
 ```
 
 The first build needs a few lines in `sdkconfig.defaults`: over BLE a larger partition table, on the access point 16
@@ -76,7 +76,7 @@ void app_main(void)
   bytes long. Over BLE the log prints `pop` at the Info level. On the access point it prints the name of the access
   point and the address of the page at the Info level, and the password only at the Debug level.
 - `screen` is a `dgx_screen_t *` of [jef-sure/dgx](https://components.espressif.com/components/jef-sure/dgx), which the
-  component brings: 0.12.21 or a later 0.12. The setup only draws on it; no touch panel is needed. NULL: no picture.
+  component brings: 0.13.0 or a later 0.13. The setup only draws on it; no touch panel is needed. NULL: no picture.
   Over BLE the device is then chosen in the application by its name, with the proof of possession typed; on the access
   point the phone joins it by its name, with `pop` as the password.
 - `ntp` is the time server; NULL is `pool.ntp.org`.
